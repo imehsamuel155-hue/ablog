@@ -510,6 +510,113 @@ router.get('/purchases', adminAuth, async (req, res) => {
 });
 
 
+// -------- Urmi catalog (admin) --------
+router.get('/urmi/balance', adminAuth, async (req, res) => {
+    try {
+        const urmi = require('../services/urmi');
+        if (!urmi.enabled()) {
+            return res.json({ configured: false, balance: null, currency: 'NGN' });
+        }
+        const b = await urmi.getBalance();
+        res.json({
+            configured: true,
+            balance: b.balance,
+            currency: b.currency || 'NGN'
+        });
+    } catch (e) {
+        res.status(502).json({ error: e.message || 'Could not load Urmi balance' });
+    }
+});
+
+router.get('/urmi/products', adminAuth, async (req, res) => {
+    try {
+        const urmi = require('../services/urmi');
+        if (!urmi.enabled()) {
+            return res.json({ configured: false, products: [] });
+        }
+        let page = 1;
+        let all = [];
+        for (; page <= 8; page++) {
+            const { results } = await urmi.getProducts({ page });
+            if (!results || !results.length) break;
+            all = all.concat(results);
+            if (results.length < 15) break;
+        }
+
+        let overrides = {};
+        try {
+            let s = await SiteSettings.findOne({ key: 'main' });
+            if (s && s.urmiOverrides) {
+                overrides =
+                    s.urmiOverrides instanceof Map
+                        ? Object.fromEntries(s.urmiOverrides)
+                        : s.urmiOverrides;
+            }
+        } catch (_) { }
+
+        const products = all.map((p) => {
+            const id = Number(p.id);
+            const ov = overrides[String(id)] || {};
+            const cost = Number(p.price) || 0;
+            return {
+                urmiId: id,
+                title: p.name || p.title || ('Product ' + id),
+                category: p.category_name || p.category || '',
+                costPrice: cost,
+                sellPrice: ov.sellPrice != null ? Number(ov.sellPrice) : cost,
+                enabled: ov.enabled !== false,
+                stock: Number(p.stock || 0),
+                inStock: p.in_stock !== false && Number(p.stock || 0) > 0,
+                image: p.image || ''
+            };
+        });
+
+        res.json({ configured: true, products });
+    } catch (e) {
+        console.error(e);
+        res.status(502).json({ error: e.message || 'Could not load Urmi products' });
+    }
+});
+
+router.post('/urmi/override', adminAuth, async (req, res) => {
+    try {
+        const urmiId = String(req.body.urmiId || '').trim();
+        if (!urmiId) return res.status(400).json({ error: 'urmiId required' });
+
+        let s = await SiteSettings.findOne({ key: 'main' });
+        if (!s) s = await SiteSettings.create({ key: 'main' });
+        if (!s.urmiOverrides) s.urmiOverrides = new Map();
+
+        const current =
+            (s.urmiOverrides.get && s.urmiOverrides.get(urmiId)) ||
+            (s.urmiOverrides[urmiId]) ||
+            {};
+
+        const next = {
+            sellPrice:
+                req.body.sellPrice != null && req.body.sellPrice !== ''
+                    ? Number(req.body.sellPrice)
+                    : current.sellPrice,
+            enabled:
+                req.body.enabled != null ? Boolean(req.body.enabled) : current.enabled !== false
+        };
+
+        if (s.urmiOverrides.set) {
+            s.urmiOverrides.set(urmiId, next);
+        } else {
+            s.urmiOverrides[urmiId] = next;
+            s.markModified('urmiOverrides');
+        }
+        s.markModified('urmiOverrides');
+        await s.save();
+
+        res.json({ ok: true, urmiId, override: next });
+    } catch (e) {
+        console.error(e);
+        res.status(500).json({ error: e.message || 'Failed to save override' });
+    }
+});
+
 router.get('/stats', adminAuth, async (req, res) => {
     try {
         const User = require('../models/User');

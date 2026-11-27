@@ -52,8 +52,22 @@
             <button type="button" class="admin-drawer-link" id="btnOpenWa"
                 style="width:100%;text-align:left;background:transparent;border:none;padding:12px 0;color:inherit;font:inherit;cursor:pointer;">WhatsApp
                 links</button>
+            <button type="button" class="admin-drawer-link" id="btnOpenUrmi"
+                style="width:100%;text-align:left;background:transparent;border:none;padding:12px 0;color:inherit;font:inherit;cursor:pointer;">Urmi
+                catalog &amp; prices</button>
             <button type="button" class="btn-out" id="btnAdmLogout" style="width:100%;margin-top:12px;">Logout</button>
         </aside>
+
+        <div class="card" id="urmiCard" style="display:none;margin-bottom:14px;border-color:#7c3aed;">
+            <h2 style="font-size:1.05rem;">Urmi catalog</h2>
+            <p class="muted">Products from urmidepartment.com. Set <strong>your sell price</strong> (what customers pay
+                on Ablogs). Cost is what Urmi charges your API wallet.</p>
+            <p id="urmiBalLine" class="muted">Supplier wallet: …</p>
+            <button type="button" class="btn-out" id="btnUrmiRefresh" style="width:auto;margin:8px 0;">Refresh
+                list</button>
+            <div id="urmiList" class="muted">Open this panel to load…</div>
+            <button type="button" class="btn-out" id="btnCloseUrmi" style="width:100%;margin-top:8px;">Close</button>
+        </div>
 
         <div class="card" id="accountSettingsCard" style="display:none;margin-bottom:14px;border-color:#c026d3;">
             <h2 style="font-size:1.05rem;">Account settings</h2>
@@ -842,6 +856,86 @@
                 }
             };
 
+            async function loadUrmiPanel() {
+                const list = document.getElementById('urmiList');
+                const bal = document.getElementById('urmiBalLine');
+                if (list) list.innerHTML = '<p class="muted">Loading Urmi products…</p>';
+                try {
+                    const b = await api('/api/admin/urmi/balance');
+                    if (bal) {
+                        bal.textContent = b.configured
+                            ? ('Supplier wallet: ₦' + Number(b.balance || 0).toLocaleString() + ' ' + (b.currency || 'NGN'))
+                            : 'Urmi API key not configured on server';
+                    }
+                    const d = await api('/api/admin/urmi/products');
+                    if (!d.configured) {
+                        if (list) list.innerHTML = '<p class="muted">Set URMI_API_KEY on Render first.</p>';
+                        return;
+                    }
+                    const items = d.products || [];
+                    if (!items.length) {
+                        if (list) list.innerHTML = '<p class="muted">No products returned from Urmi.</p>';
+                        return;
+                    }
+                    if (list) {
+                        list.innerHTML = items.map((p) => `
+            <div class="list-row" style="flex-direction:column;align-items:stretch;gap:8px;margin-bottom:12px;border:1px solid #333;border-radius:10px;padding:10px;">
+              <div class="row-between">
+                <strong>${(p.title || '').replace(/</g, '&lt;')}</strong>
+                <span class="muted">${p.inStock ? (p.stock + ' left') : 'Sold out'}</span>
+              </div>
+              <div class="muted">Category: ${(p.category || '-')} · Cost ₦${Number(p.costPrice).toLocaleString()}</div>
+              <label style="margin:0;">Your sell price (₦)</label>
+              <input type="number" min="0" class="urmi-sell" data-id="${p.urmiId}" value="${Number(p.sellPrice)}" style="margin:0;" />
+              <label style="display:flex;align-items:center;gap:8px;margin:0;">
+                <input type="checkbox" class="urmi-en" data-id="${p.urmiId}" ${p.enabled ? 'checked' : ''} />
+                Show on customer site
+              </label>
+              <button type="button" class="btn urmi-save" data-id="${p.urmiId}" style="width:100%;">Save price</button>
+            </div>`).join('');
+                        list.querySelectorAll('.urmi-save').forEach((btn) => {
+                            btn.onclick = async () => {
+                                const id = btn.getAttribute('data-id');
+                                const sellInp = list.querySelector('.urmi-sell[data-id="' + id + '"]');
+                                const enInp = list.querySelector('.urmi-en[data-id="' + id + '"]');
+                                btn.disabled = true; btn.textContent = '......';
+                                try {
+                                    await api('/api/admin/urmi/override', {
+                                        method: 'POST',
+                                        body: JSON.stringify({
+                                            urmiId: id,
+                                            sellPrice: Number(sellInp && sellInp.value),
+                                            enabled: !!(enInp && enInp.checked)
+                                        })
+                                    });
+                                    toast('Saved sell price for product ' + id);
+                                } catch (e) {
+                                    toast(e.message);
+                                } finally {
+                                    btn.disabled = false; btn.textContent = 'Save price';
+                                }
+                            };
+                        });
+                    }
+                } catch (e) {
+                    if (list) list.innerHTML = '<p class="muted">' + (e.message || 'Failed to load') + '</p>';
+                    if (bal) bal.textContent = 'Could not load supplier balance';
+                }
+            }
+
+            document.getElementById('btnOpenUrmi')?.addEventListener('click', () => {
+                document.getElementById('adminDrawer')?.classList.remove('open');
+                document.getElementById('adminDrawerBg')?.classList.remove('open');
+                const card = document.getElementById('urmiCard');
+                if (card) card.style.display = 'block';
+                loadUrmiPanel();
+                window.scrollTo(0, 0);
+            });
+            document.getElementById('btnCloseUrmi')?.addEventListener('click', () => {
+                const card = document.getElementById('urmiCard');
+                if (card) card.style.display = 'none';
+            });
+            document.getElementById('btnUrmiRefresh')?.addEventListener('click', () => loadUrmiPanel());
 
             let allUsersCache = [];
             function moneyN(n) {

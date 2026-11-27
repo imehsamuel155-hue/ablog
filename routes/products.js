@@ -3,8 +3,44 @@ const mongoose = require('mongoose');
 const Product = require('../models/Product');
 const Pack = require('../models/Pack');
 const SiteSettings = require('../models/SiteSettings');
+const urmi = require('../services/urmi');
 
 const router = express.Router();
+
+async function getUrmiOverrides() {
+    try {
+        const s = await SiteSettings.findOne({ key: 'main' }).lean();
+        const map = {};
+        if (s && s.urmiOverrides) {
+            const raw = s.urmiOverrides instanceof Map ? Object.fromEntries(s.urmiOverrides) : s.urmiOverrides;
+            Object.keys(raw || {}).forEach((k) => {
+                map[String(k)] = raw[k];
+            });
+        }
+        return map;
+    } catch (_) {
+        return {};
+    }
+}
+
+async function fetchUrmiCatalog() {
+    if (!urmi.enabled()) return [];
+    try {
+        const overrides = await getUrmiOverrides();
+        let page = 1;
+        let all = [];
+        for (; page <= 5; page++) {
+            const { results } = await urmi.getProducts({ page });
+            if (!results || !results.length) break;
+            all = all.concat(results);
+            if (results.length < 20) break;
+        }
+        return all.map((p) => urmi.mapProduct(p, overrides)).filter(Boolean);
+    } catch (e) {
+        console.error('Urmi catalog error:', e.message);
+        return [];
+    }
+}
 
 router.get('/', async (req, res) => {
     try {
@@ -20,23 +56,39 @@ router.get('/', async (req, res) => {
             ];
         }
         const products = await Product.find(filter).sort({ createdAt: -1 }).lean();
-        res.json({
-            products: products.map((p) => {
-                const left = (p.stockItems || []).filter((s) => !s.sold).length;
-                return {
-                    _id: String(p._id),
-                    id: String(p._id),
-                    title: p.title,
-                    category: p.category,
-                    price: p.price,
-                    description: p.description || '',
-                    image: p.image || '',
-                    stock: left,
-                    piecesLeft: left
-                };
-            })
+        const local = products.map((p) => {
+            const left = (p.stockItems || []).filter((s) => !s.sold).length;
+            return {
+                _id: String(p._id),
+                id: String(p._id),
+                source: 'local',
+                title: p.title,
+                category: p.category,
+                price: p.price,
+                description: p.description || '',
+                image: p.image || '',
+                stock: left,
+                piecesLeft: left
+            };
         });
+
+        let remote = await fetchUrmiCatalog();
+        if (category) {
+            remote = remote.filter((p) => String(p.category || '').toLowerCase() === category);
+        }
+        if (q) {
+            const ql = q.toLowerCase();
+            remote = remote.filter(
+                (p) =>
+                    (p.title || '').toLowerCase().includes(ql) ||
+                    (p.category || '').toLowerCase().includes(ql) ||
+                    (p.description || '').toLowerCase().includes(ql)
+            );
+        }
+
+        res.json({ products: [...local, ...remote] });
     } catch (e) {
+        console.error(e);
         res.status(500).json({ error: 'Failed to load accounts' });
     }
 });
@@ -50,6 +102,17 @@ router.get('/meta/categories', async (req, res) => {
             adminCats = (settings && settings.categories) || [];
         } catch (_) { }
         const set = new Set([...(adminCats || []), ...(cats || []).filter(Boolean)]);
+
+        if (urmi.enabled()) {
+            try {
+                const uc = await urmi.getCategories();
+                (uc || []).forEach((c) => {
+                    const name = (c.name || c.slug || '').toString().trim();
+                    if (name) set.add(name.toLowerCase());
+                });
+            } catch (_) { }
+        }
+
         res.json({ categories: [...set].sort() });
     } catch (e) {
         res.status(500).json({ error: 'Failed' });
@@ -86,6 +149,40 @@ router.get('/packs', async (req, res) => {
 router.get('/:id', async (req, res) => {
     try {
         const id = String(req.params.id || '').trim();
+
+        if (id.startsWith('urmi_')) {
+            const urmiId = Number(id.replace(/^urmi_/, ''));
+            if (!urmiId || !urmi.enabled()) {
+                return res.status(404).json({ error: 'Account not found' });
+            }
+            const overrides = await getUrmiOverrides();
+            let raw = null;
+            for (let page = 1; page <= 5; page++) {
+                const { results } = await urmi.getProducts({ page });
+                raw = (results || []).find((p) => Number(p.id) === urmiId);
+                if (raw) break;
+                if (!results || results.length < 20) break;
+            }
+            if (!raw) return res.status(404).json({ error: 'Account not found' });
+            const mapped = urmi.mapProduct(raw, overrides);
+            if (!mapped) return res.status(404).json({ error: 'Account not found' });
+            return res.json({
+                product: {
+                    _id: mapped.id,
+                    id: mapped.id,
+                    source: 'urmi',
+                    urmiId: mapped.urmiId,
+                    title: mapped.title,
+                    category: mapped.category,
+                    price: mapped.price,
+                    description: mapped.description || '',
+                    image: mapped.image || '',
+                    stock: mapped.stock,
+                    accounts: mapped.stock > 0 ? [{ id: 'auto', index: 1, previewLink: '' }] : []
+                }
+            });
+        }
+
         if (!mongoose.Types.ObjectId.isValid(id)) {
             return res.status(404).json({ error: 'Invalid id' });
         }
@@ -104,6 +201,7 @@ router.get('/:id', async (req, res) => {
             product: {
                 _id: String(product._id),
                 id: String(product._id),
+                source: 'local',
                 title: product.title,
                 category: product.category,
                 price: product.price,
@@ -114,6 +212,7 @@ router.get('/:id', async (req, res) => {
             }
         });
     } catch (e) {
+        console.error(e);
         res.status(500).json({ error: 'Failed to load account' });
     }
 });

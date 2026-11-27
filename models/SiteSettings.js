@@ -15,7 +15,19 @@ const siteSettingsSchema = new mongoose.Schema(
         adminPin: { type: String, default: '4422' },
         settingsPin: { type: String, default: '7777' },
         whatsappNumber: { type: String, default: '08022313937' },
-        whatsappCommunity: { type: String, default: '' }
+        whatsappCommunity: { type: String, default: '' },
+        // Urmi product id (string) -> { sellPrice, enabled }
+        urmiOverrides: {
+            type: Map,
+            of: new mongoose.Schema(
+                {
+                    sellPrice: { type: Number },
+                    enabled: { type: Boolean, default: true }
+                },
+                { _id: false }
+            ),
+            default: {}
+        }
     },
     { timestamps: true }
 );

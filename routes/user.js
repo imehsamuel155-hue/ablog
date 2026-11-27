@@ -98,7 +98,111 @@ router.get('/orders', auth, async (req, res) => {
 
 router.post('/buy-log', auth, async (req, res) => {
     try {
-        const product = await Product.findById(req.body.productId);
+        const productId = String(req.body.productId || '').trim();
+
+        // ---- Urmi auto-buy ----
+        if (productId.startsWith('urmi_')) {
+            const urmi = require('../services/urmi');
+            if (!urmi.enabled()) {
+                return res.status(400).json({ error: 'Urmi catalog is not connected' });
+            }
+            const urmiId = Number(productId.replace(/^urmi_/, ''));
+            if (!urmiId) return res.status(400).json({ error: 'Invalid Urmi product' });
+
+            const SiteSettings = require('../models/SiteSettings');
+            let overrides = {};
+            try {
+                const s = await SiteSettings.findOne({ key: 'main' }).lean();
+                if (s && s.urmiOverrides) {
+                    overrides =
+                        s.urmiOverrides instanceof Map
+                            ? Object.fromEntries(s.urmiOverrides)
+                            : s.urmiOverrides;
+                }
+            } catch (_) { }
+
+            let mapped = null;
+            try {
+                const { results } = await urmi.getProducts({});
+                const raw = (results || []).find((p) => Number(p.id) === urmiId);
+                if (!raw) return res.status(404).json({ error: 'Account not found' });
+                mapped = urmi.mapProduct(raw, overrides);
+            } catch (e) {
+                return res.status(502).json({ error: e.message || 'Could not reach Urmi catalog' });
+            }
+            if (!mapped || mapped.stock <= 0) {
+                return res.status(400).json({ error: 'Out of stock' });
+            }
+
+            const sellPrice = Number(mapped.price);
+            const user = await User.findById(req.user.id);
+            if (!user) return res.status(404).json({ error: 'User not found' });
+            if (Number(user.balance) < sellPrice) {
+                return res.status(400).json({ error: 'Insufficient balance. Fund your wallet.' });
+            }
+
+            let buyRes;
+            try {
+                buyRes = await urmi.buy(urmiId, 1);
+            } catch (e) {
+                const code = e.code || '';
+                if (code === 'insufficient_balance' || e.status === 402) {
+                    return res.status(502).json({
+                        error: 'Supplier wallet is low. Try again later or contact support.'
+                    });
+                }
+                if (code === 'out_of_stock' || e.status === 409) {
+                    return res.status(400).json({ error: 'Out of stock' });
+                }
+                return res.status(502).json({ error: e.message || 'Purchase from supplier failed' });
+            }
+
+            const keys = Array.isArray(buyRes.keys) ? buyRes.keys : [];
+            const loginDetails = keys.join('\n');
+
+            user.balance = Number(user.balance) - sellPrice;
+            await user.save();
+
+            const order = await Order.create({
+                user: user._id,
+                type: 'urmi',
+                urmiProductId: urmiId,
+                title: mapped.title,
+                amount: sellPrice,
+                deliveryInfo: JSON.stringify({
+                    loginDetails,
+                    keys,
+                    urmiOrderId: buyRes.order_id || null,
+                    costCharged: buyRes.charge || mapped.costPrice,
+                    previewLink: ''
+                }),
+                status: 'completed'
+            });
+
+            await Transaction.create({
+                user: user._id,
+                type: 'purchase',
+                amount: sellPrice,
+                balanceAfter: user.balance,
+                note: 'Urmi: ' + mapped.title,
+                reference: 'URMI_' + (buyRes.order_id || order._id)
+            });
+
+            return res.json({
+                ok: true,
+                balance: user.balance,
+                order: {
+                    id: order._id,
+                    title: mapped.title,
+                    amount: sellPrice,
+                    loginDetails,
+                    previewLink: ''
+                }
+            });
+        }
+
+        // ---- Local stock ----
+        const product = await Product.findById(productId);
         if (!product || product.isActive === false) {
             return res.status(404).json({ error: 'Account not found' });
         }
