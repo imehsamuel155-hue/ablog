@@ -933,3 +933,159 @@ textarea {
     font-size: 0.95rem !important;
     font-weight: 800 !important;
 }
+
+/* Purchase review modal — site red/white */
+.buy-modal-bg {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    background: rgba(0, 0, 0, .55);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 16px;
+    box-sizing: border-box;
+}
+
+@media (min-width: 560px) {
+    .buy-modal-bg {
+        align-items: center;
+    }
+}
+
+.buy-modal {
+    width: 100%;
+    max-width: 420px;
+    background: #ffffff;
+    color: #111;
+    border-radius: 18px;
+    padding: 18px 16px 16px;
+    position: relative;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, .25);
+}
+
+.buy-modal h2 {
+    margin: 0 28px 6px 0;
+    font-size: 1.15rem;
+    color: #111;
+}
+
+.buy-modal .muted {
+    color: #6b7280;
+}
+
+.buy-modal-x {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    border: none;
+    background: transparent;
+    font-size: 1.1rem;
+    cursor: pointer;
+    color: #6b7280;
+}
+
+.buy-modal-card {
+    border: 1px solid #e5e7eb;
+    border-radius: 14px;
+    padding: 14px;
+    margin: 14px 0;
+    background: #fafafa;
+}
+
+.buy-modal-top {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    margin-bottom: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #e5e7eb;
+}
+
+.buy-modal-ico {
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+    object-fit: cover;
+    background: #fee2e2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.buy-modal-ico.emoji {
+    font-size: 1.4rem;
+}
+
+.buy-modal-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin: 10px 0;
+    font-size: .95rem;
+}
+
+.buy-modal-row.total strong {
+    color: #dc2626;
+    font-size: 1.15rem;
+}
+
+.buy-modal-qty {
+    margin: 12px 0;
+}
+
+.qty-ctrl {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 0;
+}
+
+.qty-ctrl button {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    border: 1.5px solid #dc2626;
+    background: #fff;
+    color: #dc2626;
+    font-size: 1.2rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.qty-ctrl input {
+    width: 64px;
+    text-align: center;
+    height: 40px;
+    border: 1px solid #e5e7eb;
+    border-radius: 10px;
+    font-size: 1rem;
+    font-weight: 700;
+    background: #fff;
+    color: #111;
+}
+
+.buy-modal-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+
+.buy-modal-actions .btn-out {
+    margin: 0;
+    border: 1.5px solid #dc2626;
+    color: #dc2626;
+    background: #fff;
+    font-weight: 700;
+}
+
+.buy-modal-actions .btn {
+    margin: 0;
+    background: #dc2626;
+    border: none;
+}
+
+.buy-modal-actions .btn:hover:not(:disabled) {
+    background: #b91c1c;
+}

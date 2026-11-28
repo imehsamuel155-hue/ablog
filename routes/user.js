@@ -147,7 +147,9 @@ router.post('/buy-log', auth, async (req, res) => {
                 return res.status(400).json({ error: 'Out of stock' });
             }
 
-            const sellPrice = Number(mapped.price);
+            let qty = Math.max(1, Math.min(Number(req.body.quantity) || 1, Number(mapped.stock) || 1));
+            const unitPrice = Number(mapped.price);
+            const sellPrice = unitPrice * qty;
             const user = await User.findById(req.user.id);
             if (!user) return res.status(404).json({ error: 'User not found' });
             if (Number(user.balance) < sellPrice) {
@@ -156,7 +158,7 @@ router.post('/buy-log', auth, async (req, res) => {
 
             let buyRes;
             try {
-                buyRes = await urmi.buy(urmiId, 1);
+                buyRes = await urmi.buy(urmiId, qty);
             } catch (e) {
                 const code = e.code || '';
                 if (code === 'insufficient_balance' || e.status === 402) {
@@ -219,26 +221,38 @@ router.post('/buy-log', auth, async (req, res) => {
         if (!product || product.isActive === false) {
             return res.status(404).json({ error: 'Account not found' });
         }
-        let item = null;
-        if (req.body.stockItemId) {
-            item = product.stockItems.id(req.body.stockItemId);
-            if (!item || item.sold) return res.status(400).json({ error: 'That piece is sold out' });
-        } else {
-            item = product.stockItems.find((s) => !s.sold);
-        }
-        if (!item) return res.status(400).json({ error: 'Out of stock' });
+        const available = (product.stockItems || []).filter((s) => !s.sold);
+        if (!available.length) return res.status(400).json({ error: 'Out of stock' });
 
+        let items = [];
+        if (req.body.stockItemId) {
+            const one = product.stockItems.id(req.body.stockItemId);
+            if (!one || one.sold) return res.status(400).json({ error: 'That piece is sold out' });
+            items = [one];
+        } else {
+            const qty = Math.max(1, Math.min(Number(req.body.quantity) || 1, available.length));
+            items = available.slice(0, qty);
+        }
+
+        const unitPrice = Number(product.price);
+        const total = unitPrice * items.length;
         const user = await User.findById(req.user.id);
-        if (Number(user.balance) < Number(product.price)) {
+        if (Number(user.balance) < total) {
             return res.status(400).json({ error: 'Insufficient balance. Fund your wallet.' });
         }
 
-        user.balance = Number(user.balance) - Number(product.price);
+        user.balance = Number(user.balance) - total;
         await user.save();
 
-        item.sold = true;
-        item.soldTo = user._id;
-        item.soldAt = new Date();
+        const loginParts = [];
+        const links = [];
+        for (const item of items) {
+            item.sold = true;
+            item.soldTo = user._id;
+            item.soldAt = new Date();
+            if (item.loginDetails) loginParts.push(item.loginDetails);
+            if (item.previewLink) links.push(item.previewLink);
+        }
         await product.save();
 
         const order = await Order.create({
@@ -246,10 +260,11 @@ router.post('/buy-log', auth, async (req, res) => {
             type: 'log',
             product: product._id,
             title: product.title,
-            amount: product.price,
+            amount: total,
             deliveryInfo: JSON.stringify({
-                loginDetails: item.loginDetails || '',
-                previewLink: item.previewLink || ''
+                loginDetails: loginParts.join('\n\n'),
+                previewLink: links[0] || '',
+                quantity: items.length
             }),
             status: 'completed'
         });
@@ -257,9 +272,9 @@ router.post('/buy-log', auth, async (req, res) => {
         await Transaction.create({
             user: user._id,
             type: 'purchase',
-            amount: product.price,
+            amount: total,
             balanceAfter: user.balance,
-            note: 'Log: ' + product.title,
+            note: 'Log: ' + product.title + (items.length > 1 ? (' x' + items.length) : ''),
             reference: 'LOG_' + order._id
         });
 
@@ -269,9 +284,10 @@ router.post('/buy-log', auth, async (req, res) => {
             order: {
                 id: order._id,
                 title: product.title,
-                amount: product.price,
-                loginDetails: item.loginDetails || '',
-                previewLink: item.previewLink || ''
+                amount: total,
+                loginDetails: loginParts.join('\n\n'),
+                previewLink: links[0] || '',
+                quantity: items.length
             }
         });
     } catch (e) {

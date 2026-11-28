@@ -32,6 +32,90 @@ const App = (function () {
     function randomPurchaseLabel() {
         return 'Purchase randomly';
     }
+
+    const PREFERRED_CAT_ORDER = [
+        'facebook accounts', 'facebook', 'tiktok', 'twitter (x)', 'instagram',
+        'premium vpn 1 month', 'premium vpn 7 days', 'vpn', 'texting app',
+        'usa logs', 'usa real facebook', 'google voice logs', 'snapchat', 'formats'
+    ];
+    function sortCategories(cats) {
+        return [...cats].sort((a, b) => {
+            const ia = PREFERRED_CAT_ORDER.indexOf(String(a).toLowerCase());
+            const ib = PREFERRED_CAT_ORDER.indexOf(String(b).toLowerCase());
+            if (ia === -1 && ib === -1) return String(a).localeCompare(String(b));
+            if (ia === -1) return 1;
+            if (ib === -1) return -1;
+            return ia - ib;
+        });
+    }
+
+    function openBuyModal({ id, title, price, stock, image, category }) {
+        return new Promise((resolve) => {
+            let qty = 1;
+            const max = Math.max(1, Number(stock) || 1);
+            const unit = Number(price) || 0;
+            let overlay = document.getElementById('buyModal');
+            if (overlay) overlay.remove();
+            overlay = document.createElement('div');
+            overlay.id = 'buyModal';
+            overlay.className = 'buy-modal-bg';
+            const ico = image
+                ? '<img class="buy-modal-ico" src="' + escape(image) + '" alt="" />'
+                : '<div class="buy-modal-ico emoji">' + escape((category || '📦').slice(0, 2)) + '</div>';
+            overlay.innerHTML = `
+        <div class="buy-modal" role="dialog" aria-modal="true">
+          <button type="button" class="buy-modal-x" id="buyModalClose" aria-label="Close">✕</button>
+          <h2>Review your order</h2>
+          <p class="muted">Confirm the details below before your wallet is charged.</p>
+          <div class="buy-modal-card">
+            <div class="buy-modal-top">
+              ${ico}
+              <div>
+                <strong id="buyModalTitle">${escape(title || 'Account')}</strong>
+                <div class="muted" id="buyModalCat">${escape(category || '')}</div>
+              </div>
+            </div>
+            <div class="buy-modal-row"><span>Unit price</span><strong id="buyUnit">${money(unit)}</strong></div>
+            <div class="buy-modal-qty">
+              <span>Quantity</span>
+              <div class="qty-ctrl">
+                <button type="button" id="buyQtyMinus">−</button>
+                <input id="buyQty" type="number" min="1" max="${max}" value="1" />
+                <button type="button" id="buyQtyPlus">+</button>
+              </div>
+              <div class="muted" id="buyAvail">${max} available</div>
+            </div>
+            <div class="buy-modal-row total"><span>Total</span><strong id="buyTotal">${money(unit)}</strong></div>
+          </div>
+          <div class="buy-modal-actions">
+            <button type="button" class="btn-out" id="buyCancel">Cancel</button>
+            <button type="button" class="btn" id="buyConfirm">Complete order</button>
+          </div>
+        </div>`;
+            document.body.appendChild(overlay);
+            const qtyInp = overlay.querySelector('#buyQty');
+            const totalEl = overlay.querySelector('#buyTotal');
+            function sync() {
+                qty = Math.max(1, Math.min(max, Number(qtyInp.value) || 1));
+                qtyInp.value = String(qty);
+                totalEl.textContent = money(unit * qty);
+            }
+            overlay.querySelector('#buyQtyMinus').onclick = () => { qtyInp.value = String(qty - 1); sync(); };
+            overlay.querySelector('#buyQtyPlus').onclick = () => { qtyInp.value = String(qty + 1); sync(); };
+            qtyInp.oninput = sync;
+            function close(result) {
+                overlay.remove();
+                resolve(result);
+            }
+            overlay.querySelector('#buyCancel').onclick = () => close(null);
+            overlay.querySelector('#buyModalClose').onclick = () => close(null);
+            overlay.addEventListener('click', (e) => { if (e.target === overlay) close(null); });
+            overlay.querySelector('#buyConfirm').onclick = () => {
+                sync();
+                close({ quantity: qty, total: unit * qty });
+            };
+        });
+    }
     let _loaderTimer = null;
     function showPageLoader(label) {
         let el = document.getElementById('pageLoader');
@@ -294,7 +378,7 @@ const App = (function () {
                 if (!groups[cat]) groups[cat] = [];
                 groups[cat].push(p);
             });
-            const order = Object.keys(groups).sort();
+            const order = sortCategories(Object.keys(groups));
             market.innerHTML = order
                 .map((cat) => {
                     const cards = groups[cat]
@@ -318,7 +402,7 @@ const App = (function () {
               </div>
               <div class="prod-actions">
                 <a class="btn-out" href="/account?id=${p._id || p.id}" class="btn-view-acc">View account</a>
-                <button type="button" class="btn-buy ${sold ? 'sold' : ''}" data-id="${p._id || p.id}" data-price="${p.price}" ${sold ? 'disabled' : ''}>
+                <button type="button" class="btn-buy ${sold ? 'sold' : ''}" data-id="${p._id || p.id}" data-price="${p.price}" data-stock="${left}" data-title="${escape(p.title).replace(/"/g, '&quot;')}" data-cat="${escape(p.category || '').replace(/"/g, '&quot;')}" data-img="${escape(p.image || '').replace(/"/g, '&quot;')}" ${sold ? 'disabled' : ''}>
                   ${sold ? 'Sold out' : randomPurchaseLabel()}
                 </button>
               </div>
@@ -342,27 +426,41 @@ const App = (function () {
             market.querySelectorAll('.btn-buy:not(.sold)').forEach((btn) => {
                 btn.onclick = async () => {
                     const price = Number(btn.getAttribute('data-price'));
+                    const stock = Number(btn.getAttribute('data-stock')) || 1;
                     if (balance < price) return toast('Fund your wallet first');
+                    const decision = await openBuyModal({
+                        id: btn.getAttribute('data-id'),
+                        title: btn.getAttribute('data-title') || 'Account',
+                        price,
+                        stock,
+                        image: btn.getAttribute('data-img') || '',
+                        category: btn.getAttribute('data-cat') || ''
+                    });
+                    if (!decision) return;
+                    if (balance < decision.total) return toast('Fund your wallet first');
                     btn.disabled = true;
                     btn.textContent = '......';
                     try {
                         const r = await api('/api/user/buy-log', {
                             method: 'POST',
-                            body: JSON.stringify({ productId: btn.getAttribute('data-id') })
+                            body: JSON.stringify({
+                                productId: btn.getAttribute('data-id'),
+                                quantity: decision.quantity
+                            })
                         });
                         balance = Number(r.balance);
                         const bp = document.getElementById('balPill');
                         if (bp) bp.textContent = money(balance);
                         const wb = document.getElementById('walletBal');
                         if (wb) wb.textContent = money(balance);
-                        toast('Purchased — opening Order History'); setTimeout(() => { location.href = '/history'; }, 600);
+                        toast('Purchased — opening Order History');
+                        setTimeout(() => { location.href = '/history'; }, 600);
                         if (r.order?.loginDetails) {
                             try {
                                 await navigator.clipboard.writeText(r.order.loginDetails);
                                 toast('Login details copied');
                             } catch (_) { }
                         }
-                        // refresh list stock
                         const data = await api('/api/products');
                         all = data.products || [];
                         applyFilter();
@@ -400,7 +498,7 @@ const App = (function () {
                     const meta = await api('/api/products/meta/categories');
                     (meta.categories || []).forEach((c) => { if (c && !cats.includes(c)) cats.push(c); });
                 } catch (_) { }
-                cats.sort();
+                cats = sortCategories(cats);
                 sel.innerHTML = '<option value="">All categories</option>';
                 cats.forEach((c) => {
                     const o = document.createElement('option');

@@ -5,6 +5,37 @@ const Pack = require('../models/Pack');
 const SiteSettings = require('../models/SiteSettings');
 const urmi = require('../services/urmi');
 
+const PREFERRED_CAT_ORDER = [
+    'facebook accounts',
+    'facebook',
+    'tiktok',
+    'twitter (x)',
+    'instagram',
+    'premium vpn 1 month',
+    'premium vpn 7 days',
+    'vpn',
+    'texting app',
+    'usa logs',
+    'usa real facebook',
+    'google voice logs',
+    'snapchat',
+    'formats'
+];
+
+function preferredCategoryOrder(cats) {
+    const list = [...new Set((cats || []).map((c) => String(c || '').toLowerCase().trim()).filter(Boolean))];
+    list.sort((a, b) => {
+        const ia = PREFERRED_CAT_ORDER.indexOf(a);
+        const ib = PREFERRED_CAT_ORDER.indexOf(b);
+        if (ia === -1 && ib === -1) return a.localeCompare(b);
+        if (ia === -1) return 1;
+        if (ib === -1) return -1;
+        return ia - ib;
+    });
+    return list;
+}
+
+
 const router = express.Router();
 
 async function getUrmiOverrides() {
@@ -72,7 +103,7 @@ router.get('/', async (req, res) => {
                 id: String(p._id),
                 source: 'local',
                 title: p.title,
-                category: p.category,
+                category: urmi.normalizeCat(p.category || 'other'),
                 price: p.price,
                 description: p.description || '',
                 image: p.image || '',
@@ -122,7 +153,8 @@ router.get('/meta/categories', async (req, res) => {
             } catch (_) { }
         }
 
-        res.json({ categories: [...set].sort() });
+        const normalized = [...set].map((c) => urmi.normalizeCat(c)).filter(Boolean);
+        res.json({ categories: preferredCategoryOrder(normalized) });
     } catch (e) {
         res.status(500).json({ error: 'Failed' });
     }

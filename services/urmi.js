@@ -74,19 +74,20 @@ async function buy(productId, quantity = 1) {
 /** Guess a normal category name from product title when API has no name */
 function inferCategory(title) {
     const t = String(title || '').toLowerCase();
+    if (t.includes('textplus') || t.includes('nextplus') || t.includes('texting') || t.includes('text app') || t.includes('texting app')) {
+        return 'texting app';
+    }
     if (t.includes('tiktok')) return 'tiktok';
     if (t.includes('instagram') || t.includes('insta')) return 'instagram';
-    if (t.includes('facebook') || t.includes('fb ')) return 'facebook';
+    if (t.includes('facebook') || /\bfb\b/.test(t)) return 'facebook accounts';
     if (t.includes('twitter') || t.includes('x.com') || /\bx\b/.test(t)) return 'twitter (x)';
     if (t.includes('snapchat') || t.includes('snap')) return 'snapchat';
-    if (t.includes('gmail') || t.includes('google voice') || t.includes('google')) return 'google voice logs';
+    if (t.includes('google voice')) return 'google voice logs';
     if (t.includes('vpn') || t.includes('expressvpn') || t.includes('nord') || t.includes('avast')) {
         if (t.includes('7 day') || t.includes('7days')) return 'premium vpn 7 days';
         return 'premium vpn 1 month';
     }
-    if (t.includes('texting') || t.includes('textplus') || t.includes('text app')) return 'usa texting app';
-    if (t.includes('usa') && t.includes('log')) return 'usa logs';
-    if (t.includes('icloud') || t.includes('apple')) return 'icloud';
+    if (t.includes('icloud') || t.includes('discord') || (t.includes('usa') && t.includes('log'))) return 'usa logs';
     if (t.includes('hotmail') || t.includes('outlook')) return 'hotmail';
     if (t.includes('reddit')) return 'reddit';
     if (t.includes('chatgpt') || t.includes('openai')) return 'chatgpt';
@@ -94,11 +95,36 @@ function inferCategory(title) {
     return 'other';
 }
 
+/** Collapse API/admin names into clean customer categories */
 function normalizeCat(name) {
-    return String(name || '')
+    let c = String(name || '')
         .toLowerCase()
         .trim()
         .replace(/\s+/g, ' ');
+    if (!c) return 'other';
+    // All texting apps → one category
+    if (
+        c.includes('texting') ||
+        c.includes('textplus') ||
+        c.includes('nextplus') ||
+        c === 'text app' ||
+        c === 'usa texting app' ||
+        c === 'usa texting'
+    ) {
+        return 'texting app';
+    }
+    // Facebook variants
+    if (c === 'facebook' || c === 'fb' || c.includes('facebook account')) return 'facebook accounts';
+    if (c.includes('usa') && c.includes('facebook')) return 'usa real facebook';
+    // USA logs / iCloud / discord style logs
+    if (c === 'usa log' || c === 'usa logs account' || c === 'usa logs accounts') return 'usa logs';
+    if (c === 'icloud' || c === 'usa icloud') return 'usa logs';
+    // VPN
+    if (c === 'vpn') return 'premium vpn 1 month';
+    // TikTok variants keep separate 0-follower if named that way
+    if (c === 'tik tok') return 'tiktok';
+    if (c === 'urmi') return 'other';
+    return c;
 }
 
 /**
@@ -126,7 +152,15 @@ function mapProduct(p, overrides = {}, categoryMap = {}) {
     catName = normalizeCat(catName);
     // Never show a generic "urmi" bucket — place into real categories
     if (!catName || catName === 'urmi' || catName === 'other') {
-        catName = inferCategory(title);
+        catName = normalizeCat(inferCategory(title));
+    }
+    // Title-based fix: texting products must always land in texting app
+    const titleL = String(title || '').toLowerCase();
+    if (titleL.includes('textplus') || titleL.includes('nextplus') || titleL.includes('texting')) {
+        catName = 'texting app';
+    }
+    if (titleL.includes('icloud') || titleL.includes('discord')) {
+        catName = 'usa logs';
     }
 
     return {
