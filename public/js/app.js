@@ -476,9 +476,25 @@ const App = (function () {
 
         function applyFilter() {
             const q = (document.getElementById('searchAcct')?.value || '').toLowerCase();
-            const cat = (document.getElementById('filterCat')?.value || '').toLowerCase();
+            const cat = (document.getElementById('filterCat')?.value || '').toLowerCase().trim();
             let list = all;
-            if (cat) list = list.filter((p) => (p.category || '').toLowerCase() === cat);
+            if (cat) {
+                list = list.filter((p) => {
+                    const pc = String(p.category || '').toLowerCase().trim();
+                    if (pc === cat) return true;
+                    // flexible match so "Twitter (x)" / "twitter" / admin names still show
+                    if (pc.includes(cat) || cat.includes(pc)) return true;
+                    if (cat.includes('facebook') && pc.includes('facebook')) return true;
+                    if (cat.includes('tiktok') && pc.includes('tiktok')) return true;
+                    if ((cat.includes('twitter') || cat === 'x') && (pc.includes('twitter') || pc === 'x')) return true;
+                    if (cat.includes('instagram') && pc.includes('instagram')) return true;
+                    if (cat.includes('vpn') && pc.includes('vpn')) return true;
+                    if (cat.includes('texting') && (pc.includes('texting') || pc.includes('textplus'))) return true;
+                    if (cat.includes('usa logs') && pc.includes('usa') && pc.includes('log')) return true;
+                    if (cat.includes('format') && pc.includes('format')) return true;
+                    return false;
+                });
+            }
             if (q) list = list.filter((p) => (p.title + ' ' + p.category + ' ' + (p.description || '')).toLowerCase().includes(q));
             render(list);
         }

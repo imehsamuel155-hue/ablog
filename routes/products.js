@@ -93,11 +93,44 @@ async function fetchUrmiCatalog() {
     }
 }
 
+function catAliases(name) {
+    const n = String(name || '').toLowerCase().trim();
+    const set = new Set([n, urmi.normalizeCat(n)]);
+    if (n.includes('facebook')) {
+        set.add('facebook');
+        set.add('facebook accounts');
+    }
+    if (n.includes('tiktok') || n.includes('tik tok')) {
+        set.add('tiktok');
+    }
+    if (n.includes('twitter') || n === 'x' || n.includes('twitter (x)')) {
+        set.add('twitter (x)');
+        set.add('twitter');
+    }
+    if (n.includes('instagram') || n.includes('insta')) set.add('instagram');
+    if (n.includes('vpn')) {
+        set.add('vpn');
+        set.add('premium vpn 1 month');
+        set.add('premium vpn 7 days');
+    }
+    if (n.includes('texting') || n.includes('textplus') || n.includes('nextplus')) set.add('texting app');
+    if (n.includes('usa') && n.includes('log')) set.add('usa logs');
+    if (n.includes('format')) set.add('formats');
+    return set;
+}
+
 function catMatch(productCat, selected) {
     if (!selected) return true;
-    const a = urmi.normalizeCat(productCat || '');
-    const b = urmi.normalizeCat(selected);
-    return a === b;
+    const a = catAliases(productCat);
+    const b = catAliases(selected);
+    for (const x of a) {
+        if (b.has(x)) return true;
+    }
+    // also allow contains either way for long names like "0 follower tiktok"
+    const ps = String(productCat || '').toLowerCase();
+    const ss = String(selected || '').toLowerCase();
+    if (ps && ss && (ps === ss || ps.includes(ss) || ss.includes(ps))) return true;
+    return false;
 }
 
 router.get('/', async (req, res) => {
@@ -110,12 +143,14 @@ router.get('/', async (req, res) => {
         const products = await Product.find({ isActive: { $ne: false } }).sort({ createdAt: -1 }).lean();
         let local = products.map((p) => {
             const left = (p.stockItems || []).filter((s) => !s.sold).length;
+            // Keep admin category name as saved — do not rewrite or products disappear from X / TikTok / etc.
+            const rawCat = String(p.category || 'other').trim();
             return {
                 _id: String(p._id),
                 id: String(p._id),
                 source: 'local',
                 title: p.title,
-                category: urmi.normalizeCat(p.category || 'other'),
+                category: rawCat,
                 price: p.price,
                 description: p.description || '',
                 image: p.image || '',
@@ -303,7 +338,7 @@ router.get('/:id', async (req, res) => {
                 id: String(product._id),
                 source: 'local',
                 title: product.title,
-                category: urmi.normalizeCat(product.category || 'other'),
+                category: String(product.category || 'other').trim(),
                 price: product.price,
                 description: product.description || '',
                 image: product.image || '',
