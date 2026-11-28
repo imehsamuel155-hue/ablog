@@ -366,8 +366,17 @@ router.delete('/categories/:name', adminAuth, async (req, res) => {
         const doc = await getSettings();
         doc.categories = (doc.categories || []).filter((c) => c.toLowerCase() !== name);
         await doc.save();
-        res.json({ ok: true, categories: doc.categories });
+        // Also permanently delete all local logs in this category
+        const del = await Product.deleteMany({
+            category: new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i')
+        });
+        res.json({
+            ok: true,
+            categories: doc.categories,
+            productsDeleted: del.deletedCount || 0
+        });
     } catch (e) {
+        console.error(e);
         res.status(500).json({ error: 'Failed' });
     }
 });
@@ -543,6 +552,15 @@ router.get('/urmi/products', adminAuth, async (req, res) => {
             if (results.length < 15) break;
         }
 
+        const categoryMap = {};
+        try {
+            const cats = await urmi.getCategories();
+            (cats || []).forEach((c) => {
+                const name = (c.name || c.slug || '').toString().trim();
+                if (c.id != null && name) categoryMap[String(c.id)] = name;
+            });
+        } catch (_) { }
+
         let overrides = {};
         try {
             let s = await SiteSettings.findOne({ key: 'main' });
@@ -558,10 +576,11 @@ router.get('/urmi/products', adminAuth, async (req, res) => {
             const id = Number(p.id);
             const ov = overrides[String(id)] || {};
             const cost = Number(p.price) || 0;
+            const mapped = urmi.mapProduct(p, overrides, categoryMap) || {};
             return {
                 urmiId: id,
                 title: p.name || p.title || ('Product ' + id),
-                category: p.category_name || p.category || '',
+                category: mapped.category || p.category_name || p.category || '',
                 costPrice: cost,
                 sellPrice: ov.sellPrice != null ? Number(ov.sellPrice) : cost,
                 enabled: ov.enabled !== false,

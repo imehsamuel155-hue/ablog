@@ -71,7 +71,42 @@ async function buy(productId, quantity = 1) {
     });
 }
 
-function mapProduct(p, overrides = {}) {
+/** Guess a normal category name from product title when API has no name */
+function inferCategory(title) {
+    const t = String(title || '').toLowerCase();
+    if (t.includes('tiktok')) return 'tiktok';
+    if (t.includes('instagram') || t.includes('insta')) return 'instagram';
+    if (t.includes('facebook') || t.includes('fb ')) return 'facebook';
+    if (t.includes('twitter') || t.includes('x.com') || /\bx\b/.test(t)) return 'twitter (x)';
+    if (t.includes('snapchat') || t.includes('snap')) return 'snapchat';
+    if (t.includes('gmail') || t.includes('google voice') || t.includes('google')) return 'google voice logs';
+    if (t.includes('vpn') || t.includes('expressvpn') || t.includes('nord') || t.includes('avast')) {
+        if (t.includes('7 day') || t.includes('7days')) return 'premium vpn 7 days';
+        return 'premium vpn 1 month';
+    }
+    if (t.includes('texting') || t.includes('textplus') || t.includes('text app')) return 'usa texting app';
+    if (t.includes('usa') && t.includes('log')) return 'usa logs';
+    if (t.includes('icloud') || t.includes('apple')) return 'icloud';
+    if (t.includes('hotmail') || t.includes('outlook')) return 'hotmail';
+    if (t.includes('reddit')) return 'reddit';
+    if (t.includes('chatgpt') || t.includes('openai')) return 'chatgpt';
+    if (t.includes('proxy')) return 'proxy';
+    return 'other';
+}
+
+function normalizeCat(name) {
+    return String(name || '')
+        .toLowerCase()
+        .trim()
+        .replace(/\s+/g, ' ');
+}
+
+/**
+ * @param {object} p - raw Urmi product
+ * @param {object} overrides - price overrides
+ * @param {object} categoryMap - { [category_id]: "Category Name" }
+ */
+function mapProduct(p, overrides = {}, categoryMap = {}) {
     const id = Number(p.id);
     const ov = overrides[String(id)] || overrides[id] || {};
     const cost = Number(p.price) || 0;
@@ -80,14 +115,27 @@ function mapProduct(p, overrides = {}) {
     if (!enabled) return null;
     const stock = Number(p.stock != null ? p.stock : 0) || 0;
     const inStock = p.in_stock !== false && stock > 0;
-    const catName = p.category_name || p.category || 'urmi';
+
+    const title = p.name || p.title || ('Product ' + id);
+    let catName =
+        categoryMap[String(p.category_id)] ||
+        categoryMap[p.category_id] ||
+        p.category_name ||
+        p.category ||
+        '';
+    catName = normalizeCat(catName);
+    // Never show a generic "urmi" bucket — place into real categories
+    if (!catName || catName === 'urmi' || catName === 'other') {
+        catName = inferCategory(title);
+    }
+
     return {
         _id: 'urmi_' + id,
         id: 'urmi_' + id,
         urmiId: id,
         source: 'urmi',
-        title: p.name || p.title || ('Product ' + id),
-        category: String(catName).toLowerCase().trim() || 'urmi',
+        title,
+        category: catName,
         price: sell,
         costPrice: cost,
         description: (p.description || '').trim(),
@@ -105,5 +153,7 @@ module.exports = {
     getBalance,
     buy,
     mapProduct,
+    inferCategory,
+    normalizeCat,
     URMI_BASE
 };

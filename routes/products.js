@@ -27,6 +27,15 @@ async function fetchUrmiCatalog() {
     if (!urmi.enabled()) return [];
     try {
         const overrides = await getUrmiOverrides();
+        // Build id -> name map so products land in real categories (not "urmi")
+        const categoryMap = {};
+        try {
+            const cats = await urmi.getCategories();
+            (cats || []).forEach((c) => {
+                const name = (c.name || c.slug || '').toString().trim();
+                if (c.id != null && name) categoryMap[String(c.id)] = name;
+            });
+        } catch (_) { }
         let page = 1;
         let all = [];
         for (; page <= 5; page++) {
@@ -35,7 +44,7 @@ async function fetchUrmiCatalog() {
             all = all.concat(results);
             if (results.length < 20) break;
         }
-        return all.map((p) => urmi.mapProduct(p, overrides)).filter(Boolean);
+        return all.map((p) => urmi.mapProduct(p, overrides, categoryMap)).filter(Boolean);
     } catch (e) {
         console.error('Urmi catalog error:', e.message);
         return [];
@@ -164,7 +173,15 @@ router.get('/:id', async (req, res) => {
                 if (!results || results.length < 20) break;
             }
             if (!raw) return res.status(404).json({ error: 'Account not found' });
-            const mapped = urmi.mapProduct(raw, overrides);
+            const categoryMap = {};
+            try {
+                const cats = await urmi.getCategories();
+                (cats || []).forEach((c) => {
+                    const name = (c.name || c.slug || '').toString().trim();
+                    if (c.id != null && name) categoryMap[String(c.id)] = name;
+                });
+            } catch (_) { }
+            const mapped = urmi.mapProduct(raw, overrides, categoryMap);
             if (!mapped) return res.status(404).json({ error: 'Account not found' });
             return res.json({
                 product: {

@@ -123,10 +123,23 @@ router.post('/buy-log', auth, async (req, res) => {
 
             let mapped = null;
             try {
-                const { results } = await urmi.getProducts({});
-                const raw = (results || []).find((p) => Number(p.id) === urmiId);
+                const categoryMap = {};
+                try {
+                    const cats = await urmi.getCategories();
+                    (cats || []).forEach((c) => {
+                        const name = (c.name || c.slug || '').toString().trim();
+                        if (c.id != null && name) categoryMap[String(c.id)] = name;
+                    });
+                } catch (_) { }
+                let raw = null;
+                for (let page = 1; page <= 5; page++) {
+                    const { results } = await urmi.getProducts({ page });
+                    raw = (results || []).find((p) => Number(p.id) === urmiId);
+                    if (raw) break;
+                    if (!results || results.length < 20) break;
+                }
                 if (!raw) return res.status(404).json({ error: 'Account not found' });
-                mapped = urmi.mapProduct(raw, overrides);
+                mapped = urmi.mapProduct(raw, overrides, categoryMap);
             } catch (e) {
                 return res.status(502).json({ error: e.message || 'Could not reach Urmi catalog' });
             }

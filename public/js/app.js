@@ -19,7 +19,14 @@ const App = (function () {
         const url = path.startsWith('http') ? path : apiBase() + path;
         const res = await fetch(url, Object.assign({}, opts, { headers }));
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || 'Request failed');
+        if (!res.ok) {
+            const msg =
+                data.error ||
+                data.message ||
+                (data.detail && (data.detail.message || data.detail.error)) ||
+                'Request failed (' + res.status + ')';
+            throw new Error(String(msg));
+        }
         return data;
     }
     function randomPurchaseLabel() {
@@ -278,7 +285,7 @@ const App = (function () {
             if (!market) return;
             if (!list.length) {
                 hidePageLoader();
-                market.innerHTML = '<p class="muted">No logs yet — admin must add products</p>';
+                market.innerHTML = '<p class="muted">No logs yet</p>';
                 return;
             }
             const groups = {};
@@ -642,7 +649,9 @@ const App = (function () {
                 showVa(va);
                 toast(r.reused ? 'Your permanent deposit account' : 'Deposit account ready');
             } catch (e) {
-                toast(e.message || 'Could not get account');
+                const msg = e.message || 'Could not get account';
+                toast(msg);
+                console.error('VA error', e);
             } finally {
                 btn.disabled = false;
                 btn.textContent = prev;

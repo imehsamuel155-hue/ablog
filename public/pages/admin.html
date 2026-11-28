@@ -325,13 +325,14 @@
                 const sel = document.getElementById('logCat');
                 const name = sel.value;
                 if (!name) return toast('Select a category first');
-                if (!confirm('Delete category "' + name + '" permanently?')) return;
+                if (!confirm('Delete category "' + name + '" AND all logs in it permanently?')) return;
                 const btn = document.getElementById('btnDelCat');
                 btn.disabled = true; btn.textContent = '......';
                 try {
-                    await api('/api/admin/categories/' + encodeURIComponent(name), { method: 'DELETE' });
-                    toast('Category deleted');
+                    const r = await api('/api/admin/categories/' + encodeURIComponent(name), { method: 'DELETE' });
+                    toast('Category deleted' + (r.productsDeleted ? (' · ' + r.productsDeleted + ' log(s) removed') : ''));
                     loadCats();
+                    loadLogs();
                 } catch (e) {
                     toast(e.message);
                 } finally {
@@ -427,9 +428,16 @@
                         : '<p class="muted">No logs yet</p>';
                     box.querySelectorAll('.btn-del').forEach((btn) => {
                         btn.onclick = async () => {
-                            if (!confirm('Delete this log?')) return;
-                            await api('/api/admin/products/' + btn.getAttribute('data-id'), { method: 'DELETE' });
-                            loadLogs();
+                            if (!confirm('Delete this log permanently?')) return;
+                            btn.disabled = true;
+                            try {
+                                await api('/api/admin/products/' + btn.getAttribute('data-id'), { method: 'DELETE' });
+                                toast('Log deleted');
+                                loadLogs();
+                            } catch (e) {
+                                toast(e.message || 'Delete failed');
+                                btn.disabled = false;
+                            }
                         };
                     });
                     box.querySelectorAll('.btn-edit').forEach((btn) => {
