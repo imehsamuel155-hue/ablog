@@ -36,7 +36,8 @@ const App = (function () {
     const PREFERRED_CAT_ORDER = [
         'facebook accounts', 'facebook', 'tiktok', 'twitter (x)', 'instagram',
         'premium vpn 1 month', 'premium vpn 7 days', 'vpn', 'texting app',
-        'usa logs', 'usa real facebook', 'google voice logs', 'snapchat', 'formats'
+        'usa logs', 'usa real facebook', 'usa real followers', 'google voice logs',
+        'snapchat', 'formats', '0 follower tiktok', 'usa number'
     ];
     function sortCategories(cats) {
         return [...cats].sort((a, b) => {
@@ -493,10 +494,13 @@ const App = (function () {
             all = data.products || [];
             const sel = document.getElementById('filterCat');
             if (sel) {
-                let cats = [...new Set(all.map((p) => p.category).filter(Boolean))];
+                let cats = [...new Set(all.map((p) => String(p.category || '').toLowerCase().trim()).filter(Boolean))];
                 try {
                     const meta = await api('/api/products/meta/categories');
-                    (meta.categories || []).forEach((c) => { if (c && !cats.includes(c)) cats.push(c); });
+                    (meta.categories || []).forEach((c) => {
+                        const n = String(c || '').toLowerCase().trim();
+                        if (n && !cats.includes(n)) cats.push(n);
+                    });
                 } catch (_) { }
                 cats = sortCategories(cats);
                 sel.innerHTML = '<option value="">All categories</option>';

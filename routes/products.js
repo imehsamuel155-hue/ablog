@@ -5,6 +5,8 @@ const Pack = require('../models/Pack');
 const SiteSettings = require('../models/SiteSettings');
 const urmi = require('../services/urmi');
 
+const router = express.Router();
+
 const PREFERRED_CAT_ORDER = [
     'facebook accounts',
     'facebook',
@@ -17,9 +19,12 @@ const PREFERRED_CAT_ORDER = [
     'texting app',
     'usa logs',
     'usa real facebook',
+    'usa real followers',
     'google voice logs',
     'snapchat',
-    'formats'
+    'formats',
+    '0 follower tiktok',
+    'usa number'
 ];
 
 function preferredCategoryOrder(cats) {
@@ -34,9 +39,6 @@ function preferredCategoryOrder(cats) {
     });
     return list;
 }
-
-
-const router = express.Router();
 
 async function getUrmiOverrides() {
     try {
@@ -55,10 +57,12 @@ async function getUrmiOverrides() {
 }
 
 async function fetchUrmiCatalog() {
-    if (!urmi.enabled()) return [];
+    if (!urmi.enabled()) {
+        console.warn('[urmi] disabled — set URMI_API_KEY and URMI_API_BASE on Render');
+        return [];
+    }
     try {
         const overrides = await getUrmiOverrides();
-        // Build id -> name map so products land in real categories (not "urmi")
         const categoryMap = {};
         try {
             const cats = await urmi.getCategories();
@@ -66,37 +70,45 @@ async function fetchUrmiCatalog() {
                 const name = (c.name || c.slug || '').toString().trim();
                 if (c.id != null && name) categoryMap[String(c.id)] = name;
             });
-        } catch (_) { }
+        } catch (e) {
+            console.error('[urmi] categories failed:', e.message);
+        }
+
         let page = 1;
         let all = [];
-        for (; page <= 5; page++) {
+        // Pull up to 15 pages so large catalogs still appear
+        for (; page <= 15; page++) {
             const { results } = await urmi.getProducts({ page });
             if (!results || !results.length) break;
             all = all.concat(results);
-            if (results.length < 20) break;
+            if (results.length < 10) break;
         }
-        return all.map((p) => urmi.mapProduct(p, overrides, categoryMap)).filter(Boolean);
+
+        const mapped = all.map((p) => urmi.mapProduct(p, overrides, categoryMap)).filter(Boolean);
+        console.log('[urmi] catalog products:', mapped.length);
+        return mapped;
     } catch (e) {
-        console.error('Urmi catalog error:', e.message);
+        console.error('[urmi] catalog error:', e.message);
         return [];
     }
+}
+
+function catMatch(productCat, selected) {
+    if (!selected) return true;
+    const a = urmi.normalizeCat(productCat || '');
+    const b = urmi.normalizeCat(selected);
+    return a === b;
 }
 
 router.get('/', async (req, res) => {
     try {
         const category = String(req.query.category || '').trim().toLowerCase();
         const q = String(req.query.q || '').trim();
-        const filter = { isActive: { $ne: false } };
-        if (category) filter.category = new RegExp('^' + category.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i');
-        if (q) {
-            filter.$or = [
-                { title: new RegExp(q, 'i') },
-                { category: new RegExp(q, 'i') },
-                { description: new RegExp(q, 'i') }
-            ];
-        }
-        const products = await Product.find(filter).sort({ createdAt: -1 }).lean();
-        const local = products.map((p) => {
+
+        // Load all active local products, then filter in memory with normalizeCat
+        // so "facebook" and "facebook accounts" still match
+        const products = await Product.find({ isActive: { $ne: false } }).sort({ createdAt: -1 }).lean();
+        let local = products.map((p) => {
             const left = (p.stockItems || []).filter((s) => !s.sold).length;
             return {
                 _id: String(p._id),
@@ -113,17 +125,19 @@ router.get('/', async (req, res) => {
         });
 
         let remote = await fetchUrmiCatalog();
+
         if (category) {
-            remote = remote.filter((p) => String(p.category || '').toLowerCase() === category);
+            local = local.filter((p) => catMatch(p.category, category));
+            remote = remote.filter((p) => catMatch(p.category, category));
         }
         if (q) {
             const ql = q.toLowerCase();
-            remote = remote.filter(
-                (p) =>
-                    (p.title || '').toLowerCase().includes(ql) ||
-                    (p.category || '').toLowerCase().includes(ql) ||
-                    (p.description || '').toLowerCase().includes(ql)
-            );
+            const matchQ = (p) =>
+                (p.title || '').toLowerCase().includes(ql) ||
+                (p.category || '').toLowerCase().includes(ql) ||
+                (p.description || '').toLowerCase().includes(ql);
+            local = local.filter(matchQ);
+            remote = remote.filter(matchQ);
         }
 
         res.json({ products: [...local, ...remote] });
@@ -135,26 +149,63 @@ router.get('/', async (req, res) => {
 
 router.get('/meta/categories', async (req, res) => {
     try {
-        const cats = await Product.distinct('category', { isActive: { $ne: false } });
-        let adminCats = [];
+        const set = new Set();
+
+        // 1) Admin-defined categories (never drop these)
         try {
             const settings = await SiteSettings.findOne({ key: 'main' }).lean();
-            adminCats = (settings && settings.categories) || [];
+            ((settings && settings.categories) || []).forEach((c) => {
+                const n = urmi.normalizeCat(c);
+                if (n && n !== 'other') set.add(n);
+                // also keep original lowercase form if different
+                const raw = String(c || '').toLowerCase().trim();
+                if (raw) set.add(raw);
+            });
         } catch (_) { }
-        const set = new Set([...(adminCats || []), ...(cats || []).filter(Boolean)]);
 
+        // 2) Categories from local products
+        try {
+            const cats = await Product.distinct('category', { isActive: { $ne: false } });
+            (cats || []).forEach((c) => {
+                const n = urmi.normalizeCat(c);
+                if (n) set.add(n);
+            });
+        } catch (_) { }
+
+        // 3) Categories from Urmi (mapped to real names)
         if (urmi.enabled()) {
             try {
                 const uc = await urmi.getCategories();
                 (uc || []).forEach((c) => {
                     const name = (c.name || c.slug || '').toString().trim();
-                    if (name) set.add(name.toLowerCase());
+                    if (name) set.add(urmi.normalizeCat(name));
+                });
+            } catch (e) {
+                console.error('[urmi] meta categories:', e.message);
+            }
+            // Also derive from live products so every mapped bucket appears
+            try {
+                const remote = await fetchUrmiCatalog();
+                remote.forEach((p) => {
+                    if (p.category) set.add(String(p.category).toLowerCase());
                 });
             } catch (_) { }
         }
 
-        const normalized = [...set].map((c) => urmi.normalizeCat(c)).filter(Boolean);
-        res.json({ categories: preferredCategoryOrder(normalized) });
+        // Always ensure core slots exist in the dropdown
+        [
+            'facebook accounts',
+            'tiktok',
+            'twitter (x)',
+            'instagram',
+            'premium vpn 1 month',
+            'premium vpn 7 days',
+            'texting app',
+            'usa logs',
+            'formats'
+        ].forEach((c) => set.add(c));
+
+        res.json({ categories: preferredCategoryOrder([...set]) });
     } catch (e) {
         res.status(500).json({ error: 'Failed' });
     }
@@ -198,11 +249,11 @@ router.get('/:id', async (req, res) => {
             }
             const overrides = await getUrmiOverrides();
             let raw = null;
-            for (let page = 1; page <= 5; page++) {
+            for (let page = 1; page <= 15; page++) {
                 const { results } = await urmi.getProducts({ page });
                 raw = (results || []).find((p) => Number(p.id) === urmiId);
                 if (raw) break;
-                if (!results || results.length < 20) break;
+                if (!results || results.length < 10) break;
             }
             if (!raw) return res.status(404).json({ error: 'Account not found' });
             const categoryMap = {};
@@ -252,7 +303,7 @@ router.get('/:id', async (req, res) => {
                 id: String(product._id),
                 source: 'local',
                 title: product.title,
-                category: product.category,
+                category: urmi.normalizeCat(product.category || 'other'),
                 price: product.price,
                 description: product.description || '',
                 image: product.image || '',
