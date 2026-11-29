@@ -614,65 +614,160 @@ const App = (function () {
             const orders = d.orders || [];
             hidePageLoader();
             if (!box) return;
+
+            function formatCredentialString(input) {
+                if (input == null || input === '') return '';
+                let s = typeof input === 'string' ? input : '';
+                let extraLink = '';
+                if (typeof input === 'object') {
+                    if (input.details != null) {
+                        s = String(input.details);
+                        extraLink = input.link || input.previewLink || input.deliveryLink || '';
+                    } else if (input.loginDetails != null) {
+                        s = typeof input.loginDetails === 'string' ? input.loginDetails : JSON.stringify(input.loginDetails);
+                        extraLink = input.link || input.previewLink || '';
+                    } else if (input.keys != null) {
+                        s = Array.isArray(input.keys) ? input.keys.join('\n') : String(input.keys);
+                    } else {
+                        try { s = JSON.stringify(input); } catch (_) { s = String(input); }
+                    }
+                }
+                s = String(s || '').trim();
+                if (!s || s === '[object Object]') return extraLink ? ('Link: ' + extraLink) : '';
+
+                // Unwrap nested JSON string
+                if ((s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']'))) {
+                    try {
+                        const obj = JSON.parse(s);
+                        if (obj && typeof obj === 'object') {
+                            if (obj.details != null) {
+                                extraLink = extraLink || obj.link || '';
+                                s = String(obj.details);
+                            } else if (obj.loginDetails != null) {
+                                return formatCredentialString(obj);
+                            } else if (Array.isArray(obj)) {
+                                return obj.map(formatCredentialString).filter(Boolean).join('\n\n');
+                            }
+                        }
+                    } catch (_) { }
+                }
+
+                // Normalize literal \t sequences and real tabs
+                s = s.replace(/\\t/g, '\t').replace(/\r\n/g, '\n');
+
+                // Tab-separated label/value pairs (Urmi style)
+                if (s.indexOf('\t') !== -1) {
+                    const parts = s.split('\t').map((p) => p.trim()).filter((p) => p !== '');
+                    const lines = [];
+                    for (let i = 0; i < parts.length; i++) {
+                        const cur = parts[i];
+                        const next = parts[i + 1];
+                        const curLower = cur.toLowerCase();
+                        const looksLabel =
+                            /^(username|user|uid|uid number|password|pass|email|e-mail|mail|phone|number|token|2fa|code|key|login|link)$/i.test(cur) ||
+                            (cur.length < 20 && next != null && !/^https?:\/\//i.test(cur) && !/@@/.test(cur) && cur.indexOf('@') === -1);
+                        if (looksLabel && next != null && !/^(username|user|password|pass|email|e-mail)$/i.test(next)) {
+                            let label = cur.replace(/[_/]+/g, ' ').replace(/\s+/g, ' ').trim();
+                            label = label.charAt(0).toUpperCase() + label.slice(1);
+                            // normalize common labels
+                            if (/user|uid/i.test(label) && !/password/i.test(label)) label = /mail|email/i.test(label) ? 'Email' : (/uid/i.test(label) ? 'UID' : 'Username');
+                            if (/pass/i.test(label)) label = 'Password';
+                            if (/e-?mail|mail/i.test(label)) label = 'Email';
+                            if (/^2fa$|token|code/i.test(label)) label = '2FA';
+                            if (/^link$/i.test(label)) label = 'Link';
+                            let value = next;
+                            if (/^https?:\/\/2fa/i.test(value) || /2fa\.(live|auth)/i.test(value)) {
+                                // value is 2FA URL; following part may be the code
+                                lines.push('2FA Link: ' + value);
+                                if (parts[i + 2] && !/^(username|password|email)/i.test(parts[i + 2])) {
+                                    lines.push('2FA Code: ' + parts[i + 2]);
+                                    i += 1;
+                                }
+                            } else if (/^https?:\/\//i.test(value)) {
+                                lines.push('Link: ' + value);
+                            } else {
+                                lines.push(label + ': ' + value);
+                            }
+                            i += 1;
+                        } else if (/^https?:\/\//i.test(cur)) {
+                            lines.push((/2fa/i.test(cur) ? '2FA Link: ' : 'Link: ') + cur);
+                            if (/2fa/i.test(cur) && next && !/^(username|password|email|link)/i.test(next) && !/^https?:\/\//i.test(next)) {
+                                lines.push('2FA Code: ' + next);
+                                i += 1;
+                            }
+                        } else {
+                            lines.push(cur);
+                        }
+                    }
+                    if (extraLink) lines.push('Link: ' + extraLink);
+                    return lines.join('\n');
+                }
+
+                // Slash-separated username/password style → colons
+                // e.g. username/value/password/value
+                if (/username\s*\//i.test(s) || /password\s*\//i.test(s)) {
+                    s = s.replace(/username\s*\//ig, 'Username: ');
+                    s = s.replace(/password\s*\//ig, '\nPassword: ');
+                    s = s.replace(/email\s*\//ig, '\nEmail: ');
+                    s = s.replace(/uid\s*number\s*\//ig, 'UID: ');
+                    s = s.replace(/uid\s*\//ig, 'UID: ');
+                }
+
+                // Plain "username: x password: y" already fine — just tidy spaces
+                s = s.replace(/[ \t]*\n[ \t]*/g, '\n').trim();
+                if (extraLink && s.toLowerCase().indexOf(String(extraLink).toLowerCase()) === -1) {
+                    s += '\nLink: ' + extraLink;
+                }
+                return s;
+            }
+
             function toLoginText(val) {
                 if (val == null || val === '') return '';
                 if (typeof val === 'string') {
                     const s = val.trim();
-                    // sometimes double-encoded JSON string
-                    if ((s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']'))) {
-                        try {
-                            return toLoginText(JSON.parse(s));
-                        } catch (_) {
-                            return s;
-                        }
-                    }
                     if (s === '[object Object]') return '';
-                    return s;
+                    return formatCredentialString(s);
                 }
                 if (Array.isArray(val)) {
-                    return val.map(toLoginText).filter(Boolean).join('\n');
+                    return val.map(toLoginText).filter(Boolean).join('\n\n');
                 }
                 if (typeof val === 'object') {
-                    if (val.loginDetails != null) return toLoginText(val.loginDetails);
-                    if (val.keys != null) return toLoginText(val.keys);
-                    if (val.login != null) return toLoginText(val.login);
-                    if (val.email || val.password || val.user || val.username) {
-                        const parts = [];
-                        if (val.email) parts.push('Email: ' + val.email);
-                        if (val.user || val.username) parts.push('User: ' + (val.user || val.username));
-                        if (val.password || val.pass) parts.push('Pass: ' + (val.password || val.pass));
-                        if (val.token || val['2fa'] || val.twofa) parts.push('2FA: ' + (val.token || val['2fa'] || val.twofa));
-                        if (parts.length) return parts.join('\n');
-                    }
-                    try {
-                        return JSON.stringify(val, null, 2);
-                    } catch (_) {
-                        return '';
-                    }
+                    return formatCredentialString(val);
                 }
-                return String(val);
+                return formatCredentialString(String(val));
             }
 
             function parseDelivery(raw) {
                 if (raw == null || raw === '') return { delivery: '', link: '', formatText: '' };
                 if (typeof raw === 'object') {
+                    let delivery = '';
+                    if (raw.details != null) delivery = formatCredentialString(raw);
+                    else if (raw.loginDetails != null) delivery = toLoginText(raw.loginDetails);
+                    else if (raw.keys != null) delivery = toLoginText(raw.keys);
+                    else delivery = formatCredentialString(raw);
                     return {
-                        delivery: toLoginText(raw.loginDetails != null ? raw.loginDetails : raw.keys != null ? raw.keys : raw),
-                        link: raw.deliveryLink || raw.previewLink || '',
+                        delivery,
+                        link: raw.deliveryLink || raw.previewLink || raw.link || '',
                         formatText: toLoginText(raw.formatText || '')
                     };
                 }
                 const s = String(raw).trim();
                 try {
                     const info = JSON.parse(s);
-                    return {
-                        delivery: toLoginText(info.loginDetails != null ? info.loginDetails : info.keys != null ? info.keys : ''),
-                        link: info.deliveryLink || info.previewLink || '',
-                        formatText: toLoginText(info.formatText || '')
-                    };
-                } catch (_) {
-                    return { delivery: s === '[object Object]' ? '' : s, link: '', formatText: '' };
-                }
+                    if (info && typeof info === 'object') {
+                        let delivery = '';
+                        if (info.details != null) delivery = formatCredentialString(info);
+                        else if (info.loginDetails != null) delivery = toLoginText(info.loginDetails);
+                        else if (info.keys != null) delivery = toLoginText(info.keys);
+                        else delivery = formatCredentialString(info);
+                        return {
+                            delivery,
+                            link: info.deliveryLink || info.previewLink || info.link || '',
+                            formatText: toLoginText(info.formatText || '')
+                        };
+                    }
+                } catch (_) { }
+                return { delivery: formatCredentialString(s), link: '', formatText: '' };
             }
 
             box.innerHTML =

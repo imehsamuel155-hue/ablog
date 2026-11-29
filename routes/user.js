@@ -5,6 +5,7 @@ const User = require('../models/User');
 const Product = require('../models/Product');
 const Pack = require('../models/Pack');
 const Order = require('../models/Order');
+const { formatCredentialString } = require('../services/formatLogin');
 const Transaction = require('../models/Transaction');
 
 const router = express.Router();
@@ -91,29 +92,28 @@ router.get('/orders', auth, async (req, res) => {
     try {
         const orders = await Order.find({ user: req.user.id }).sort({ createdAt: -1 }).limit(100).lean();
         const normalized = orders.map((o) => {
-            let loginText = '';
-            let link = '';
-            let formatText = '';
             const raw = o.deliveryInfo;
+            let loginText = '';
             try {
                 const info = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {});
-                const ld = info.loginDetails != null ? info.loginDetails : info.keys;
-                if (Array.isArray(ld)) loginText = ld.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('\n');
-                else if (ld != null && typeof ld === 'object') loginText = JSON.stringify(ld, null, 2);
-                else loginText = ld != null ? String(ld) : '';
-                link = info.deliveryLink || info.previewLink || '';
-                formatText = info.formatText ? String(info.formatText) : '';
+                loginText = formatCredentialString(
+                    info.details != null
+                        ? info
+                        : info.loginDetails != null
+                            ? info.loginDetails
+                            : info.keys != null
+                                ? info.keys
+                                : info
+                );
+                if (!loginText && typeof raw === 'string') loginText = formatCredentialString(raw);
             } catch (_) {
-                loginText = raw != null ? String(raw) : '';
+                loginText = formatCredentialString(raw);
             }
-            if (loginText === '[object Object]') loginText = '';
             return {
                 ...o,
                 id: String(o._id),
                 deliveryInfo: typeof raw === 'string' ? raw : JSON.stringify(raw || {}),
-                loginDetails: loginText,
-                previewLink: link,
-                formatText
+                loginDetails: loginText
             };
         });
         res.json({ orders: normalized });

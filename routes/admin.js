@@ -1,3 +1,4 @@
+const { formatCredentialString } = require('../services/formatLogin');
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const Product = require('../models/Product');
@@ -505,8 +506,12 @@ router.get('/purchases', adminAuth, async (req, res) => {
                     phone: u.phone || ''
                 },
                 delivery: {
-                    loginDetails: delivery.loginDetails || delivery.formatText || '',
-                    previewLink: delivery.previewLink || delivery.deliveryLink || '',
+                    loginDetails: formatCredentialString(
+                        delivery.details != null
+                            ? delivery
+                            : delivery.loginDetails || delivery.formatText || delivery.keys || delivery
+                    ),
+                    previewLink: delivery.previewLink || delivery.deliveryLink || delivery.link || '',
                     kind: delivery.kind || ''
                 }
             };
