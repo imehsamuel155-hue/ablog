@@ -89,9 +89,36 @@ router.get('/transactions', auth, async (req, res) => {
 
 router.get('/orders', auth, async (req, res) => {
     try {
-        const orders = await Order.find({ user: req.user.id }).sort({ createdAt: -1 }).limit(100);
-        res.json({ orders });
+        const orders = await Order.find({ user: req.user.id }).sort({ createdAt: -1 }).limit(100).lean();
+        const normalized = orders.map((o) => {
+            let loginText = '';
+            let link = '';
+            let formatText = '';
+            const raw = o.deliveryInfo;
+            try {
+                const info = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {});
+                const ld = info.loginDetails != null ? info.loginDetails : info.keys;
+                if (Array.isArray(ld)) loginText = ld.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('\n');
+                else if (ld != null && typeof ld === 'object') loginText = JSON.stringify(ld, null, 2);
+                else loginText = ld != null ? String(ld) : '';
+                link = info.deliveryLink || info.previewLink || '';
+                formatText = info.formatText ? String(info.formatText) : '';
+            } catch (_) {
+                loginText = raw != null ? String(raw) : '';
+            }
+            if (loginText === '[object Object]') loginText = '';
+            return {
+                ...o,
+                id: String(o._id),
+                deliveryInfo: typeof raw === 'string' ? raw : JSON.stringify(raw || {}),
+                loginDetails: loginText,
+                previewLink: link,
+                formatText
+            };
+        });
+        res.json({ orders: normalized });
     } catch (e) {
+        console.error(e);
         res.status(500).json({ error: 'Failed' });
     }
 });
@@ -172,7 +199,25 @@ router.post('/buy-log', auth, async (req, res) => {
                 return res.status(502).json({ error: e.message || 'Purchase from supplier failed' });
             }
 
-            const keys = Array.isArray(buyRes.keys) ? buyRes.keys : [];
+            const keysRaw = Array.isArray(buyRes.keys) ? buyRes.keys : (buyRes.keys != null ? [buyRes.keys] : []);
+            const keys = keysRaw.map((k) => {
+                if (k == null) return '';
+                if (typeof k === 'string') return k;
+                if (typeof k === 'object') {
+                    if (k.key) return String(k.key);
+                    if (k.login || k.loginDetails) return String(k.login || k.loginDetails);
+                    if (k.email || k.password || k.user) {
+                        const parts = [];
+                        if (k.email) parts.push(String(k.email));
+                        if (k.user || k.username) parts.push(String(k.user || k.username));
+                        if (k.password || k.pass) parts.push(String(k.password || k.pass));
+                        if (k.token || k['2fa']) parts.push(String(k.token || k['2fa']));
+                        return parts.filter(Boolean).join(':') || JSON.stringify(k);
+                    }
+                    try { return JSON.stringify(k); } catch (_) { return String(k); }
+                }
+                return String(k);
+            }).filter(Boolean);
             const loginDetails = keys.join('\n');
 
             user.balance = Number(user.balance) - sellPrice;
@@ -250,7 +295,10 @@ router.post('/buy-log', auth, async (req, res) => {
             item.sold = true;
             item.soldTo = user._id;
             item.soldAt = new Date();
-            if (item.loginDetails) loginParts.push(item.loginDetails);
+            if (item.loginDetails) {
+                const ld = item.loginDetails;
+                loginParts.push(typeof ld === 'string' ? ld : (ld && typeof ld === 'object' ? JSON.stringify(ld) : String(ld)));
+            }
             if (item.previewLink) links.push(item.previewLink);
         }
         await product.save();

@@ -614,26 +614,82 @@ const App = (function () {
             const orders = d.orders || [];
             hidePageLoader();
             if (!box) return;
+            function toLoginText(val) {
+                if (val == null || val === '') return '';
+                if (typeof val === 'string') {
+                    const s = val.trim();
+                    // sometimes double-encoded JSON string
+                    if ((s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']'))) {
+                        try {
+                            return toLoginText(JSON.parse(s));
+                        } catch (_) {
+                            return s;
+                        }
+                    }
+                    if (s === '[object Object]') return '';
+                    return s;
+                }
+                if (Array.isArray(val)) {
+                    return val.map(toLoginText).filter(Boolean).join('\n');
+                }
+                if (typeof val === 'object') {
+                    if (val.loginDetails != null) return toLoginText(val.loginDetails);
+                    if (val.keys != null) return toLoginText(val.keys);
+                    if (val.login != null) return toLoginText(val.login);
+                    if (val.email || val.password || val.user || val.username) {
+                        const parts = [];
+                        if (val.email) parts.push('Email: ' + val.email);
+                        if (val.user || val.username) parts.push('User: ' + (val.user || val.username));
+                        if (val.password || val.pass) parts.push('Pass: ' + (val.password || val.pass));
+                        if (val.token || val['2fa'] || val.twofa) parts.push('2FA: ' + (val.token || val['2fa'] || val.twofa));
+                        if (parts.length) return parts.join('\n');
+                    }
+                    try {
+                        return JSON.stringify(val, null, 2);
+                    } catch (_) {
+                        return '';
+                    }
+                }
+                return String(val);
+            }
+
+            function parseDelivery(raw) {
+                if (raw == null || raw === '') return { delivery: '', link: '', formatText: '' };
+                if (typeof raw === 'object') {
+                    return {
+                        delivery: toLoginText(raw.loginDetails != null ? raw.loginDetails : raw.keys != null ? raw.keys : raw),
+                        link: raw.deliveryLink || raw.previewLink || '',
+                        formatText: toLoginText(raw.formatText || '')
+                    };
+                }
+                const s = String(raw).trim();
+                try {
+                    const info = JSON.parse(s);
+                    return {
+                        delivery: toLoginText(info.loginDetails != null ? info.loginDetails : info.keys != null ? info.keys : ''),
+                        link: info.deliveryLink || info.previewLink || '',
+                        formatText: toLoginText(info.formatText || '')
+                    };
+                } catch (_) {
+                    return { delivery: s === '[object Object]' ? '' : s, link: '', formatText: '' };
+                }
+            }
+
             box.innerHTML =
                 orders
                     .map((o, idx) => {
-                        let delivery = '';
-                        let link = '';
-                        let formatText = '';
-                        try {
-                            const info = JSON.parse(o.deliveryInfo || '{}');
-                            delivery = info.loginDetails || '';
-                            link = info.deliveryLink || info.previewLink || '';
-                            formatText = info.formatText || '';
-                        } catch (_) {
-                            delivery = o.deliveryInfo || '';
-                        }
+                        const parsed = parseDelivery(o.deliveryInfo);
+                        let delivery = parsed.delivery;
+                        let link = parsed.link;
+                        let formatText = parsed.formatText;
+                        // fallback fields some older orders may have
+                        if (!delivery) delivery = toLoginText(o.loginDetails || o.keys || '');
                         const payload = delivery || formatText || link;
                         return `<div class="list-row">
               <strong>${escape(o.title || o.type)}</strong>
               <div class="muted">${new Date(o.createdAt).toLocaleString()} · ${money(o.amount)}</div>
-              ${payload ? `<div class="login-delivery" id="ord-${idx}">${escape(payload)}</div>
-              <button type="button" class="btn-out btn-copy" data-idx="${idx}" style="margin-top:8px;width:auto;">Copy login</button>` : ''}
+              ${payload ? `<div class="login-delivery" id="ord-${idx}" style="white-space:pre-wrap;word-break:break-word;background:#f3f4f6;border-radius:10px;padding:10px;margin-top:8px;color:#111;">${escape(payload)}</div>
+              <button type="button" class="btn-out btn-copy" data-idx="${idx}" style="margin-top:8px;width:auto;">Copy login</button>` : '<p class="muted" style="margin-top:8px;">No login details on this order</p>'}
             </div>`;
                     })
                     .join('') || '<p class="muted">No orders yet</p>';
