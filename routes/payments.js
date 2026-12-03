@@ -85,11 +85,10 @@ router.get('/virtual-account', auth, async (req, res) => {
         if (!user) return res.status(404).json({ error: 'User not found' });
         const va = user.virtualAccount || {};
         if (!va.accountNumber) return res.json({ virtualAccount: null });
-        const customerName = String(user.name || '').trim() || va.accountName || '';
         res.json({
             virtualAccount: {
                 accountNumber: va.accountNumber,
-                accountName: customerName,
+                accountName: va.accountName || va.gatewayAccountName || 'Ablogs',
                 bank: va.bank || '',
                 bankCode: va.bankCode || '',
                 reference: va.reference || ''
@@ -109,24 +108,20 @@ router.post('/virtual-account', auth, async (req, res) => {
         const user = await User.findById(req.user.id);
         if (!user) return res.status(404).json({ error: 'User not found' });
 
-        // Always prefer the name the user registered with (not "Ablogs")
-        const customerName = String(user.name || req.body.name || '')
-            .trim()
-            .replace(/\s+/g, ' ')
-            .slice(0, 80) || 'Customer';
-
         if (user.virtualAccount && String(user.virtualAccount.accountNumber || '').trim()) {
-            // Keep number, but show customer's name on our site
-            const va = {
-                accountNumber: user.virtualAccount.accountNumber,
-                accountName: customerName,
-                bank: user.virtualAccount.bank || '',
-                bankCode: user.virtualAccount.bankCode || '',
-                reference: user.virtualAccount.reference || ''
-            };
-            user.virtualAccount.accountName = customerName;
-            await user.save();
-            return res.json({ reused: true, virtualAccount: va });
+            return res.json({
+                reused: true,
+                virtualAccount: {
+                    accountNumber: user.virtualAccount.accountNumber,
+                    accountName:
+                        user.virtualAccount.gatewayAccountName ||
+                        user.virtualAccount.accountName ||
+                        'Ablogs',
+                    bank: user.virtualAccount.bank || '',
+                    bankCode: user.virtualAccount.bankCode || '',
+                    reference: user.virtualAccount.reference || ''
+                }
+            });
         }
 
         const phone = String(req.body.phone || user.phone || '').replace(/\D/g, '');
@@ -139,15 +134,10 @@ router.post('/virtual-account', auth, async (req, res) => {
         // Unique alias per user (reuse same alias if regenerating)
         const alias = ('ab' + user._id.toString()).slice(0, 20);
         const reference = 'VA_' + user._id.toString() + '_' + Date.now();
-        // Include customer name fields — some TransactPay modes use these for VA name
         const payload = {
             Alias: alias,
             Reference: reference,
-            Narration: customerName + ' wallet top-up',
-            CustomerName: customerName,
-            AccountName: customerName,
-            customer_name: customerName,
-            account_name: customerName
+            Narration: 'Ablogs wallet ' + String(user.email || phone)
         };
 
         let encrypted;
@@ -199,7 +189,6 @@ router.post('/virtual-account', auth, async (req, res) => {
             data.data?.account_number ||
             ''
         ).trim();
-        // Prefer registered user name on our UI (gateway may still return merchant name)
         const gatewayName = String(
             data.accountName ||
             data.account_name ||
@@ -207,7 +196,8 @@ router.post('/virtual-account', auth, async (req, res) => {
             data.data?.account_name ||
             ''
         ).trim();
-        const accountName = customerName || gatewayName || 'Customer';
+        // Use gateway / business name (matches what banks show), not customer username
+        const accountName = gatewayName || 'Ablogs';
         const bank = String(
             data.bank || data.bank_name || data.data?.bank || data.data?.bank_name || ''
         ).trim();
@@ -231,7 +221,7 @@ router.post('/virtual-account', auth, async (req, res) => {
             bankCode,
             reference,
             alias,
-            gatewayAccountName: gatewayName
+            gatewayAccountName: gatewayName || accountName
         };
         user.virtualAccount = va;
         await user.save();

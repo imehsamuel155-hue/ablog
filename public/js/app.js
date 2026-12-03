@@ -925,7 +925,6 @@ const App = (function () {
         if (!requireAuth()) return;
         try {
             const dash = await api('/api/user/dashboard');
-            window.__ablogsUserName = String(dash.user?.name || '').trim();
             const bal = document.getElementById('walletBal');
             if (bal) bal.textContent = money(dash.user.balance);
             if (dash.user.phone) {
@@ -933,24 +932,20 @@ const App = (function () {
                 if (ph && !ph.value) ph.value = dash.user.phone;
             }
             const saved = await api('/api/payments/virtual-account');
-            if (saved.virtualAccount?.accountNumber) {
-                const va = saved.virtualAccount;
-                if (!va.accountName) va.accountName = window.__ablogsUserName;
-                showVa(va);
-            }
+            if (saved.virtualAccount?.accountNumber) showVa(saved.virtualAccount);
         } catch (_) { }
 
         function showVa(va) {
             const box = document.getElementById('vaBox');
             if (!box) return;
-            const name = va.accountName || window.__ablogsUserName || '';
             box.style.display = 'block';
             box.innerHTML = `
-        <p><strong>Account name:</strong> ${escape(name)}</p>
+        <p><strong>Account name:</strong> ${escape(va.accountName || 'Ablogs')}</p>
         <p><strong>Account number:</strong> <span style="font-size:1.2rem;font-weight:800;letter-spacing:1px;">${escape(va.accountNumber || '')}</span></p>
         <p><strong>Bank:</strong> ${escape(va.bank || '')}</p>
         <p class="muted">This account is permanent for your login. Transfer any amount — wallet credits after confirmation.</p>`;
         }
+
 
 
         document.getElementById('btnCreateVA')?.addEventListener('click', async () => {
