@@ -21,7 +21,11 @@
             },
             {
                 "source": "/login",
-                "destination": "/pages/login.html"
+                "destination": "/index.html"
+            },
+            {
+                "source": "/index.html",
+                "destination": "/index.html"
             },
             {
                 "source": "/signup",
@@ -61,7 +65,7 @@
             },
             {
                 "source": "**",
-                "destination": "/pages/login.html"
+                "destination": "/index.html"
             }
         ]
     }

@@ -34,9 +34,11 @@ function sendPage(res, name) {
     res.sendFile(path.join(pages, name));
 }
 
-app.get('/', (req, res) => sendPage(res, 'login.html'));
-app.get('/login', (req, res) => sendPage(res, 'login.html'));
+app.get('/', (req, res) => sendPage(res, 'index.html'));
+app.get('/login', (req, res) => sendPage(res, 'index.html'));
+app.get('/index.html', (req, res) => sendPage(res, 'index.html'));
 app.get('/signup', (req, res) => sendPage(res, 'signup.html'));
+
 app.get('/dashboard', (req, res) => sendPage(res, 'dashboard.html'));
 app.get('/accounts', (req, res) => sendPage(res, 'accounts.html'));
 app.get('/account', (req, res) => sendPage(res, 'account.html'));
@@ -53,8 +55,9 @@ app.get('/api/health', (req, res) => res.json({ ok: true, name: 'Ablogs API' }))
 
 app.use((req, res) => {
     if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Not found' });
-    sendPage(res, 'login.html');
+    sendPage(res, 'index.html');
 });
+
 
 mongoose
     .connect(MONGODB_URI)

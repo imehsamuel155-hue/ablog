@@ -554,51 +554,89 @@ const App = (function () {
             const d = await api('/api/products/' + encodeURIComponent(id));
             const p = d.product;
             const accounts = p.accounts || [];
+            const isUrmi = String(p.source || p._id || p.id || '').includes('urmi') || String(id).startsWith('urmi_');
+            const stockLeft = Number(p.stock != null ? p.stock : accounts.length) || 0;
+            const soldOut = stockLeft <= 0;
+
+            let piecesHtml = '';
+            if (isUrmi) {
+                piecesHtml = soldOut
+                    ? '<p class="muted">Out of stock</p>'
+                    : `<p class="muted" style="margin-bottom:12px;">Supplier account — login details and profile link are delivered <strong>after purchase</strong> in Order History (same as Urmi).</p>
+             <button type="button" class="btn btn-buy-main" data-price="${p.price}" ${soldOut ? 'disabled' : ''}>${soldOut ? 'Sold out' : randomPurchaseLabel()}</button>`;
+            } else if (accounts.length) {
+                piecesHtml = accounts
+                    .map(
+                        (a) => `
+              <div class="list-row row-between">
+                <span>#${a.index}${a.previewLink
+                                ? ' · <a class="preview-link" href="' + escape(a.previewLink) + '" target="_blank" rel="noopener">View account</a>'
+                                : ''
+                            }</span>
+                <button type="button" class="btn-out btn-buy" data-sid="${a.id}" data-price="${p.price}">Buy</button>
+              </div>`
+                    )
+                    .join('');
+            } else {
+                piecesHtml = '<p class="muted">Out of stock</p>';
+            }
+
             box.innerHTML = `
         <div class="card">
+          ${p.image ? '<img src="' + escape(p.image) + '" alt="" style="width:72px;height:72px;border-radius:12px;object-fit:cover;margin-bottom:10px;" />' : ''}
           <h2>${escape(p.title)}</h2>
-          <p class="muted">${escape(p.category)} · ${money(p.price)} · ${p.stock} left</p>
+          <p class="muted">${escape(p.category)} · ${money(p.price)} · ${stockLeft} left</p>
           <p>${escape(p.description || '')}</p>
         </div>
         <div class="card">
-          <strong>Available pieces</strong>
-          <div id="pieceList">
-            ${accounts.length
-                    ? accounts
-                        .map(
-                            (a) => `
-              <div class="list-row row-between">
-                <span>#${a.index}${a.previewLink ? ' · <a href="' + escape(a.previewLink) + '" target="_blank" rel="noopener">View</a>' : ''}</span>
-                <button type="button" class="btn-out btn-buy" data-sid="${a.id}" data-price="${p.price}">Buy</button>
-              </div>`
-                        )
-                        .join('')
-                    : '<p class="muted">Out of stock</p>'
-                }
-          </div>
+          <strong>${isUrmi ? 'Purchase' : 'Available pieces'}</strong>
+          <div id="pieceList" style="margin-top:10px;">${piecesHtml}</div>
         </div>`;
+
+            async function doBuy(stockItemId) {
+                if (balance < Number(p.price)) return toast('Fund your wallet first');
+                const decision = await openBuyModal({
+                    id: p._id || p.id,
+                    title: p.title,
+                    price: p.price,
+                    stock: Math.max(1, stockLeft),
+                    image: p.image || '',
+                    category: p.category || ''
+                });
+                if (!decision) return;
+                if (balance < decision.total) return toast('Fund your wallet first');
+                try {
+                    const body = { productId: p._id || p.id, quantity: decision.quantity };
+                    if (stockItemId && stockItemId !== 'auto') body.stockItemId = stockItemId;
+                    const r = await api('/api/user/buy-log', { method: 'POST', body: JSON.stringify(body) });
+                    balance = Number(r.balance);
+                    if (bp) bp.textContent = money(balance);
+                    toast('Purchased — opening Order History');
+                    setTimeout(() => { location.href = '/history'; }, 600);
+                } catch (e) {
+                    toast(e.message);
+                }
+            }
+
             box.querySelectorAll('.btn-buy').forEach((btn) => {
                 btn.onclick = async () => {
-                    if (balance < Number(btn.dataset.price)) return toast('Fund your wallet first');
                     btn.disabled = true;
                     btn.textContent = '......';
-                    try {
-                        const r = await api('/api/user/buy-log', {
-                            method: 'POST',
-                            body: JSON.stringify({ productId: p._id || p.id, stockItemId: btn.dataset.sid })
-                        });
-                        balance = Number(r.balance);
-                        if (bp) bp.textContent = money(balance);
-                        toast('Purchased — opening Order History'); setTimeout(() => { location.href = '/history'; }, 600);
-                        btn.textContent = 'Bought';
-                        if (r.order?.loginDetails) alert('Login details:\n' + r.order.loginDetails);
-                    } catch (e) {
-                        toast(e.message);
-                        btn.disabled = false;
-                        btn.textContent = 'Buy';
-                    }
+                    await doBuy(btn.dataset.sid);
+                    btn.disabled = false;
+                    btn.textContent = 'Buy';
                 };
             });
+            const mainBuy = box.querySelector('.btn-buy-main');
+            if (mainBuy) {
+                mainBuy.onclick = async () => {
+                    mainBuy.disabled = true;
+                    mainBuy.textContent = '......';
+                    await doBuy('auto');
+                    mainBuy.disabled = false;
+                    mainBuy.textContent = randomPurchaseLabel();
+                };
+            }
         } catch (e) {
             hidePageLoader();
             if (box) box.innerHTML = '<p class="muted">' + escape(e.message) + '</p>';
@@ -779,11 +817,18 @@ const App = (function () {
                         let formatText = parsed.formatText;
                         // fallback fields some older orders may have
                         if (!delivery) delivery = toLoginText(o.loginDetails || o.keys || '');
-                        const payload = delivery || formatText || link;
+                        let payload = delivery || formatText || '';
+                        if (link && payload.toLowerCase().indexOf(String(link).toLowerCase()) === -1) {
+                            payload = (payload ? payload + '\n' : '') + 'Link: ' + link;
+                        }
+                        function linkify(text) {
+                            const esc = escape(text);
+                            return esc.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener" style="color:#dc2626;word-break:break-all;">$1</a>');
+                        }
                         return `<div class="list-row">
               <strong>${escape(o.title || o.type)}</strong>
               <div class="muted">${new Date(o.createdAt).toLocaleString()} · ${money(o.amount)}</div>
-              ${payload ? `<div class="login-delivery" id="ord-${idx}" style="white-space:pre-wrap;word-break:break-word;background:#f3f4f6;border-radius:10px;padding:10px;margin-top:8px;color:#111;">${escape(payload)}</div>
+              ${payload ? `<div class="login-delivery" id="ord-${idx}" style="white-space:pre-wrap;word-break:break-word;background:#f3f4f6;border-radius:10px;padding:10px;margin-top:8px;color:#111;">${linkify(payload)}</div>
               <button type="button" class="btn-out btn-copy" data-idx="${idx}" style="margin-top:8px;width:auto;">Copy login</button>` : '<p class="muted" style="margin-top:8px;">No login details on this order</p>'}
             </div>`;
                     })
@@ -880,6 +925,7 @@ const App = (function () {
         if (!requireAuth()) return;
         try {
             const dash = await api('/api/user/dashboard');
+            window.__ablogsUserName = String(dash.user?.name || '').trim();
             const bal = document.getElementById('walletBal');
             if (bal) bal.textContent = money(dash.user.balance);
             if (dash.user.phone) {
@@ -887,19 +933,25 @@ const App = (function () {
                 if (ph && !ph.value) ph.value = dash.user.phone;
             }
             const saved = await api('/api/payments/virtual-account');
-            if (saved.virtualAccount?.accountNumber) showVa(saved.virtualAccount);
+            if (saved.virtualAccount?.accountNumber) {
+                const va = saved.virtualAccount;
+                if (!va.accountName) va.accountName = window.__ablogsUserName;
+                showVa(va);
+            }
         } catch (_) { }
 
         function showVa(va) {
             const box = document.getElementById('vaBox');
             if (!box) return;
+            const name = va.accountName || window.__ablogsUserName || '';
             box.style.display = 'block';
             box.innerHTML = `
-        <p><strong>Account name:</strong> ${escape(va.accountName || '')}</p>
+        <p><strong>Account name:</strong> ${escape(name)}</p>
         <p><strong>Account number:</strong> <span style="font-size:1.2rem;font-weight:800;letter-spacing:1px;">${escape(va.accountNumber || '')}</span></p>
         <p><strong>Bank:</strong> ${escape(va.bank || '')}</p>
         <p class="muted">This account is permanent for your login. Transfer any amount — wallet credits after confirmation.</p>`;
         }
+
 
         document.getElementById('btnCreateVA')?.addEventListener('click', async () => {
             const btn = document.getElementById('btnCreateVA');

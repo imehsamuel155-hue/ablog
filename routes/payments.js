@@ -32,33 +32,50 @@ function loadNodeRSA() {
 
 function encryptPayload(obj) {
     const NodeRSA = loadNodeRSA();
-    let keyData = TP_ENC;
+    let keyData = String(TP_ENC || '').trim();
+    if (!keyData) throw new Error('TRANSACTPAY_ENCRYPTION_KEY is empty on server');
+
+    // Encryption key is often base64 of XML <RSAKeyValue>...
     try {
-        const decoded = Buffer.from(TP_ENC, 'base64').toString('utf8');
-        if (decoded.includes('Modulus') || decoded.includes('RSAKeyValue')) keyData = decoded;
+        const decoded = Buffer.from(keyData, 'base64').toString('utf8');
+        if (decoded.includes('Modulus') || decoded.includes('RSAKeyValue') || decoded.includes('BEGIN')) {
+            keyData = decoded;
+        }
     } catch (_) { }
 
+    // strip accidental prefix like "4096!"
+    if (keyData.includes('<RSAKeyValue>')) {
+        keyData = keyData.slice(keyData.indexOf('<RSAKeyValue>'));
+    }
+
     const key = new NodeRSA();
-    if (String(keyData).includes('Modulus')) {
+    key.setOptions({ encryptionScheme: 'pkcs1' });
+
+    if (String(keyData).includes('<Modulus>')) {
         const modMatch = String(keyData).match(/<Modulus>([^<]+)<\/Modulus>/i);
         const expMatch = String(keyData).match(/<Exponent>([^<]+)<\/Exponent>/i);
-        if (modMatch && expMatch) {
-            key.importKey(
-                {
-                    n: Buffer.from(modMatch[1], 'base64'),
-                    e: Buffer.from(expMatch[1], 'base64')
-                },
-                'components-public'
-            );
-        } else {
-            key.importKey(keyData, 'pkcs8-public');
-        }
-    } else if (String(keyData).includes('BEGIN')) {
-        key.importKey(keyData, 'pkcs8-public');
+        if (!modMatch || !expMatch) throw new Error('Invalid RSA XML encryption key (Modulus/Exponent)');
+        key.importKey(
+            {
+                n: Buffer.from(modMatch[1], 'base64'),
+                e: Buffer.from(expMatch[1], 'base64')
+            },
+            'components-public'
+        );
+    } else if (String(keyData).includes('BEGIN PUBLIC KEY') || String(keyData).includes('BEGIN RSA PUBLIC KEY')) {
+        key.importKey(keyData, 'public');
     } else {
-        key.importKey(keyData, 'pkcs8-public');
+        // try as base64 DER / pkcs8
+        try {
+            key.importKey(keyData, 'pkcs8-public-pem');
+        } catch (_) {
+            try {
+                key.importKey(Buffer.from(keyData, 'base64'), 'pkcs8-public-der');
+            } catch (e2) {
+                throw new Error('Could not import TRANSACTPAY_ENCRYPTION_KEY: ' + (e2.message || e2));
+            }
+        }
     }
-    key.setOptions({ encryptionScheme: 'pkcs1' });
     return key.encrypt(JSON.stringify(obj), 'base64');
 }
 
@@ -68,10 +85,11 @@ router.get('/virtual-account', auth, async (req, res) => {
         if (!user) return res.status(404).json({ error: 'User not found' });
         const va = user.virtualAccount || {};
         if (!va.accountNumber) return res.json({ virtualAccount: null });
+        const customerName = String(user.name || '').trim() || va.accountName || '';
         res.json({
             virtualAccount: {
                 accountNumber: va.accountNumber,
-                accountName: va.accountName || user.name || '',
+                accountName: customerName,
                 bank: va.bank || '',
                 bankCode: va.bankCode || '',
                 reference: va.reference || ''
@@ -82,6 +100,7 @@ router.get('/virtual-account', auth, async (req, res) => {
     }
 });
 
+
 router.post('/virtual-account', auth, async (req, res) => {
     try {
         if (!TP_PUBLIC || !TP_ENC) {
@@ -90,17 +109,24 @@ router.post('/virtual-account', auth, async (req, res) => {
         const user = await User.findById(req.user.id);
         if (!user) return res.status(404).json({ error: 'User not found' });
 
+        // Always prefer the name the user registered with (not "Ablogs")
+        const customerName = String(user.name || req.body.name || '')
+            .trim()
+            .replace(/\s+/g, ' ')
+            .slice(0, 80) || 'Customer';
+
         if (user.virtualAccount && String(user.virtualAccount.accountNumber || '').trim()) {
-            return res.json({
-                reused: true,
-                virtualAccount: {
-                    accountNumber: user.virtualAccount.accountNumber,
-                    accountName: user.virtualAccount.accountName || user.name || '',
-                    bank: user.virtualAccount.bank || '',
-                    bankCode: user.virtualAccount.bankCode || '',
-                    reference: user.virtualAccount.reference || ''
-                }
-            });
+            // Keep number, but show customer's name on our site
+            const va = {
+                accountNumber: user.virtualAccount.accountNumber,
+                accountName: customerName,
+                bank: user.virtualAccount.bank || '',
+                bankCode: user.virtualAccount.bankCode || '',
+                reference: user.virtualAccount.reference || ''
+            };
+            user.virtualAccount.accountName = customerName;
+            await user.save();
+            return res.json({ reused: true, virtualAccount: va });
         }
 
         const phone = String(req.body.phone || user.phone || '').replace(/\D/g, '');
@@ -110,15 +136,30 @@ router.post('/virtual-account', auth, async (req, res) => {
         user.phone = phone;
         await user.save();
 
-        const alias = 'ABLOGS_' + user._id.toString().slice(-8);
+        // Unique alias per user (reuse same alias if regenerating)
+        const alias = ('ab' + user._id.toString()).slice(0, 20);
         const reference = 'VA_' + user._id.toString() + '_' + Date.now();
+        // Include customer name fields — some TransactPay modes use these for VA name
         const payload = {
             Alias: alias,
             Reference: reference,
-            Narration: 'Ablogs wallet ' + user.email
+            Narration: customerName + ' wallet top-up',
+            CustomerName: customerName,
+            AccountName: customerName,
+            customer_name: customerName,
+            account_name: customerName
         };
 
-        const encrypted = encryptPayload(payload);
+        let encrypted;
+        try {
+            encrypted = encryptPayload(payload);
+        } catch (encErr) {
+            console.error('VA encrypt error', encErr);
+            return res.status(500).json({
+                error: 'Encryption failed — check TRANSACTPAY_ENCRYPTION_KEY on Render. ' + (encErr.message || '')
+            });
+        }
+
         const response = await axios.post(
             TP_BASE + '/payment/virtual-account/generate',
             { data: encrypted },
@@ -126,45 +167,77 @@ router.post('/virtual-account', auth, async (req, res) => {
                 headers: {
                     'api-key': TP_PUBLIC,
                     encryption: 'RSA',
-                    'Content-Type': 'application/json'
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json'
                 },
-                timeout: 30000,
+                timeout: 45000,
                 validateStatus: () => true
             }
         );
 
         const data = response.data || {};
-        if (response.status >= 400 || data.status === false) {
-            console.error('TransactPay VA error', response.status, data);
+        console.log('TransactPay VA response', response.status, JSON.stringify(data).slice(0, 1200));
+
+        if (response.status >= 400 || data.status === false || data.success === false) {
+            const msg =
+                data.message ||
+                data.error ||
+                data.Message ||
+                (typeof data === 'string' ? data : null) ||
+                'Could not generate deposit account';
             return res.status(502).json({
-                error: data.message || 'Could not generate deposit account',
-                detail: data
+                error: String(msg),
+                detail: data,
+                httpStatus: response.status
             });
         }
 
         const accountNumber = String(
-            data.accountNumber || data.account_number || data.data?.accountNumber || ''
+            data.accountNumber ||
+            data.account_number ||
+            data.data?.accountNumber ||
+            data.data?.account_number ||
+            ''
         ).trim();
-        const accountName = String(
-            data.accountName || data.account_name || data.data?.accountName || user.name || ''
+        // Prefer registered user name on our UI (gateway may still return merchant name)
+        const gatewayName = String(
+            data.accountName ||
+            data.account_name ||
+            data.data?.accountName ||
+            data.data?.account_name ||
+            ''
         ).trim();
-        const bank = String(data.bank || data.bank_name || data.data?.bank || '').trim();
-        const bankCode = String(data.bankCode || data.bank_code || data.data?.bankCode || '').trim();
+        const accountName = customerName || gatewayName || 'Customer';
+        const bank = String(
+            data.bank || data.bank_name || data.data?.bank || data.data?.bank_name || ''
+        ).trim();
+        const bankCode = String(
+            data.bankCode || data.bank_code || data.data?.bankCode || ''
+        ).trim();
 
         if (!accountNumber) {
-            console.error('VA empty', JSON.stringify(data).slice(0, 1500));
             return res.status(502).json({
-                error: 'Gateway returned empty account number. Check TransactPay keys.',
+                error:
+                    data.message ||
+                    'Gateway returned no account number. Check Public + Encryption keys on Render (live mode).',
                 detail: data
             });
         }
 
-        const va = { accountNumber, accountName, bank, bankCode, reference };
+        const va = {
+            accountNumber,
+            accountName,
+            bank,
+            bankCode,
+            reference,
+            alias,
+            gatewayAccountName: gatewayName
+        };
         user.virtualAccount = va;
         await user.save();
         res.json({ reused: false, virtualAccount: va });
     } catch (e) {
-        console.error(e);
+        console.error('VA exception', e);
         res.status(500).json({ error: e.message || 'Virtual account failed' });
     }
 });
