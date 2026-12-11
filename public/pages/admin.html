@@ -504,10 +504,22 @@
             function makeRestockRow() {
                 const row = document.createElement('div');
                 row.style.cssText = 'margin-top:8px;padding:8px;border:1px solid #fecaca;border-radius:10px;';
-                row.innerHTML = '<input class="rs-login" placeholder="Login details" style="width:100%;margin:0 0 6px;" />' +
-                    '<input class="rs-url" placeholder="Optional URL" style="width:100%;margin:0;" />';
+                const uid = 'rs_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+                row.innerHTML =
+                    '<input class="rs-login" type="text" name="' + uid + '_login" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" placeholder="Login details" style="width:100%;margin:0 0 6px;" value="" />' +
+                    '<input class="rs-url" type="text" name="' + uid + '_url" autocomplete="off" data-lpignore="true" data-form-type="other" placeholder="Optional URL" style="width:100%;margin:0;" value="" />';
+                // Force blank — browsers often autofill cloned-looking fields with the previous row
+                const login = row.querySelector('.rs-login');
+                const url = row.querySelector('.rs-url');
+                if (login) login.value = '';
+                if (url) url.value = '';
+                setTimeout(() => {
+                    if (login) login.value = '';
+                    if (url) url.value = '';
+                }, 0);
                 return row;
             }
+
             let logImageData = '';
 
             function updatePcsCount() {
@@ -522,15 +534,36 @@
                 const wrap = document.getElementById('loginRows');
                 const row = document.createElement('div');
                 row.style.cssText = 'margin-top:10px;padding:10px;border:1px solid #2c2c2e;border-radius:12px;';
+                const uid = 'lg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
                 row.innerHTML =
-                    '<input class="login-input" placeholder="Login: user:pass or email|pass|2fa" style="width:100%;margin:0 0 8px;" />' +
-                    '<input class="login-url" placeholder="Optional account / view URL https://..." style="width:100%;margin:0 0 8px;" />' +
+                    '<input class="login-input" type="text" name="' + uid + '_login" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" placeholder="Login: user:pass or email|pass|2fa" style="width:100%;margin:0 0 8px;" value="" />' +
+                    '<input class="login-url" type="text" name="' + uid + '_url" autocomplete="off" data-lpignore="true" data-form-type="other" placeholder="Optional account / view URL https://..." style="width:100%;margin:0 0 8px;" value="" />' +
                     '<button type="button" class="btn-out btn-rm-login" style="width:100%;margin:0;">Remove</button>';
                 const inp = row.querySelector('.login-input');
                 const urlInp = row.querySelector('.login-url');
+                // Always start blank, then set only if caller passed a value (edit/load)
+                inp.value = '';
+                urlInp.value = '';
                 if (value) inp.value = value;
                 if (url) urlInp.value = url;
-                inp.addEventListener('input', updatePcsCount);
+                // Clear again next tick if this was meant to be a blank row (blocks browser autofill copy)
+                if (!value && !url) {
+                    setTimeout(() => {
+                        if (inp && !inp.dataset.userTyped) inp.value = '';
+                        if (urlInp && !urlInp.dataset.userTyped) urlInp.value = '';
+                    }, 0);
+                    setTimeout(() => {
+                        if (inp && !inp.dataset.userTyped) inp.value = '';
+                        if (urlInp && !urlInp.dataset.userTyped) urlInp.value = '';
+                    }, 50);
+                }
+                inp.addEventListener('input', () => {
+                    inp.dataset.userTyped = '1';
+                    updatePcsCount();
+                });
+                urlInp.addEventListener('input', () => {
+                    urlInp.dataset.userTyped = '1';
+                });
                 row.querySelector('.btn-rm-login').onclick = () => {
                     row.remove();
                     updatePcsCount();
@@ -539,6 +572,7 @@
                 wrap.appendChild(row);
                 updatePcsCount();
             }
+
 
             function resetLoginRows() {
                 document.getElementById('loginRows').innerHTML = '';
